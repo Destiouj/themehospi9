@@ -324,12 +324,29 @@ static int l_music_load(lua_State *L)
     return 1;
 }
 
+static int l_music_async_dispatch(lua_State *L)
+{
+    int ref = (int)(intptr_t)lua_touserdata(L, 1);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+    luaL_unref(L, LUA_REGISTRYINDEX, ref);
+    if (lua_isfunction(L, -1)) {
+        lua_newtable(L);
+        lua_call(L, 1, 0);
+    }
+    return 0;
+}
+
 static int l_music_load_async(lua_State *L)
 {
     if (lua_isfunction(L, 2)) {
         lua_pushvalue(L, 2);
-        lua_newtable(L);
-        lua_call(L, 1, 0);
+        int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        Mac9Event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = MAC9_EV_CPCALL;
+        ev.data1 = (void *)l_music_async_dispatch;
+        ev.data2 = (void *)(intptr_t)ref;
+        Mac9_PushEvent(&ev);
     }
     return 0;
 }
