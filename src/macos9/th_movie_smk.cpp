@@ -50,6 +50,7 @@ bool THMovie::load(const char* szFilepath)
         m_sLastError = "Empty movie filepath";
         return false;
     }
+    Mac9_SetCaption("ThemeHospi9 - Loading movie...");
 
     m_pSmk = smk_open_file(szFilepath, SMK_MODE_DISK);
     if (!m_pSmk) {

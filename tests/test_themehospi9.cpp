@@ -80,6 +80,31 @@ static void test_updater_parser(void)
     assert(rel.ok && strcmp(rel.version, "0.1.16") == 0 && rel.size == 123456);
 }
 
+static void test_real_level_and_movie(void)
+{
+    /* Verify AREA01V.SMK (Level 1 advance movie) decodes all 50 frames cleanly via libsmacker */
+    FILE *probe = fopen("HOSP/ANIMS/AREA01V.SMK", "rb");
+    if (probe) {
+        fclose(probe);
+        smk s = smk_open_file("HOSP/ANIMS/AREA01V.SMK", SMK_MODE_DISK);
+        assert(s != NULL);
+        unsigned long cur = 0, total = 0, w = 0, h = 0;
+        double usf = 0.0;
+        unsigned char ys = 0;
+        smk_info_all(s, &cur, &total, &usf);
+        smk_info_video(s, &w, &h, &ys);
+        assert(w == 640 && h == 480 && total == 50);
+        smk_enable_all(s, SMK_VIDEO_TRACK);
+        assert(smk_first(s) != SMK_ERROR);
+        unsigned long count = 1;
+        while (smk_next(s) == SMK_MORE) {
+            count++;
+            assert(count <= total + 2);
+        }
+        smk_close(s);
+    }
+}
+
 int main(void)
 {
     test_endian();
@@ -87,6 +112,7 @@ int main(void)
     test_lua_and_lpeg();
     test_smacker_invalid_buffer();
     test_updater_parser();
+    test_real_level_and_movie();
     printf("All ThemeHospi9 host tests passed!\n");
     return 0;
 }

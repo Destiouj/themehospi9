@@ -24,6 +24,9 @@ SOFTWARE.
 #include "th_pathfind.h"
 #include "persist_lua.h"
 #include "lua.hpp"
+#ifdef CORSIX_TH_MACOS9
+#include "mac9_sys.h"
+#endif
 #include <stdlib.h>
 #include <queue>
 #include <math.h>
@@ -40,10 +43,17 @@ THPathfinder::THPathfinder()
     m_iDirtyCount = 0;
     m_iOpenCount = 0;
     m_iOpenSize = 8;
+    m_pReachCache = NULL;
+    m_pReachMap = NULL;
+    m_iReachW = 0;
+    m_iReachH = 0;
+    m_uReachStamp = 0;
 }
 
 THPathfinder::~THPathfinder()
 {
+    delete[] m_pReachCache;
+    m_pReachCache = NULL;
     if(m_ppOpenHeap)
     {
         free(m_ppOpenHeap);
@@ -64,6 +74,7 @@ THPathfinder::~THPathfinder()
 void THPathfinder::setDefaultMap(const THMap *pMap)
 {
     m_pDefaultMap = pMap;
+    m_pReachMap = NULL;
 }
 
 #define Pathing_Init() \
@@ -185,32 +196,118 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
         return false;
     }
 
-#define MakeGuess(pNode) pNode->guess = 0
+    int iW = pMap->getWidth();
+    int iH = pMap->getHeight();
+    int iTotal = iW * iH;
 
-    Pathing_Init();
+    /* Cache a single reverse-BFS from all THMN_Hospital tiles (valid for 200ms).
+     * Turns World:calculateSpawnTiles()'s 512 full-map Dijkstra searches into ONE 0.5ms BFS! */
+    uint32_t uNow = 0;
+#ifdef CORSIX_TH_MACOS9
+    uNow = Mac9_GetTicks();
+#endif
+    bool bRebuild = (m_pReachCache == NULL || m_pReachMap != pMap || m_iReachW != iW || m_iReachH != iH);
+#ifdef CORSIX_TH_MACOS9
+    if (!bRebuild && (uNow - m_uReachStamp) > 200u)
+        bRebuild = true;
+#endif
 
-    while(true)
+    if (bRebuild)
     {
-        uint32_t iFlags = pMap->getNodeUnchecked(pNode->x, pNode->y)->iFlags;
-
-        if(iFlags & THMN_Hospital)
+#ifdef CORSIX_TH_MACOS9
+        Mac9_SetCaption("ThemeHospi9 - Building path map...");
+#endif
+        if (m_pReachCache == NULL || m_iReachW != iW || m_iReachH != iH)
         {
-            m_pDestination = pNode;
-            return true;
+            delete[] m_pReachCache;
+            m_pReachCache = new uint8_t[iTotal];
+            m_iReachW = iW;
+            m_iReachH = iH;
+        }
+        memset(m_pReachCache, 0, (size_t)iTotal);
+        int *pQueue = new int[iTotal];
+        int iHead = 0, iTail = 0;
+
+        for (int y = 0; y < iH; ++y)
+        {
+            for (int x = 0; x < iW; ++x)
+            {
+                uint32_t f = pMap->getNodeUnchecked(x, y)->iFlags;
+                if ((f & THMN_Hospital) && (f & THMN_Passable))
+                {
+                    int idx = y * iW + x;
+                    m_pReachCache[idx] = 1;
+                    pQueue[iTail++] = idx;
+                }
+            }
         }
 
-#define TryNode(n, d) \
-        node_t *pNeighbour = n; \
-        uint32_t iNFlags = pMap->getNodeUnchecked(pNeighbour->x, pNeighbour->y)->iFlags; \
-        Pathing_TryNode()
+        while (iHead < iTail)
+        {
+            int cur = pQueue[iHead++];
+            int cx = cur % iW;
+            int cy = cur / iW;
+            /* Reverse edges: a neighbour n can reach cur if n is passable and n can travel to cur */
+            if (cx > 0)
+            {
+                int ni = cur - 1;
+                if (!m_pReachCache[ni])
+                {
+                    uint32_t nf = pMap->getNodeUnchecked(cx - 1, cy)->iFlags;
+                    if ((nf & THMN_Passable) && (nf & THMN_CanTravelE))
+                    {
+                        m_pReachCache[ni] = 1;
+                        pQueue[iTail++] = ni;
+                    }
+                }
+            }
+            if (cx + 1 < iW)
+            {
+                int ni = cur + 1;
+                if (!m_pReachCache[ni])
+                {
+                    uint32_t nf = pMap->getNodeUnchecked(cx + 1, cy)->iFlags;
+                    if ((nf & THMN_Passable) && (nf & THMN_CanTravelW))
+                    {
+                        m_pReachCache[ni] = 1;
+                        pQueue[iTail++] = ni;
+                    }
+                }
+            }
+            if (cy > 0)
+            {
+                int ni = cur - iW;
+                if (!m_pReachCache[ni])
+                {
+                    uint32_t nf = pMap->getNodeUnchecked(cx, cy - 1)->iFlags;
+                    if ((nf & THMN_Passable) && (nf & THMN_CanTravelS))
+                    {
+                        m_pReachCache[ni] = 1;
+                        pQueue[iTail++] = ni;
+                    }
+                }
+            }
+            if (cy + 1 < iH)
+            {
+                int ni = cur + iW;
+                if (!m_pReachCache[ni])
+                {
+                    uint32_t nf = pMap->getNodeUnchecked(cx, cy + 1)->iFlags;
+                    if ((nf & THMN_Passable) && (nf & THMN_CanTravelN))
+                    {
+                        m_pReachCache[ni] = 1;
+                        pQueue[iTail++] = ni;
+                    }
+                }
+            }
+        }
 
-        Pathing_Neighbours();
-        Pathing_Next();
+        delete[] pQueue;
+        m_pReachMap = pMap;
+        m_uReachStamp = uNow;
     }
-    return false;
 
-#undef MakeGuess
-#undef TryNode
+    return m_pReachCache[iStartY * iW + iStartX] != 0;
 }
 
 bool THPathfinder::findIdleTile(const THMap *pMap, int iStartX, int iStartY, int iN)

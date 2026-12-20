@@ -280,6 +280,17 @@ void THRenderTarget::blitIndexedFrame(const uint8_t* pIndices, const uint8_t* pR
     if (x0 >= x1 || y0 >= y1)
         return;
 
+    /* Fast path: exact 1:1 copy (e.g. 640x480 AREA01V.SMK) */
+    if (iDstW == iSrcW && iDstH == iSrcH && x0 == iDstX && y0 == iDstY && x1 == iDstX + iDstW && y1 == iDstY + iDstH) {
+        for (int sy = 0; sy < iSrcH; ++sy) {
+            const uint8_t* srow = pIndices + sy * iSrcW;
+            uint16_t* drow = m_pPixels + (y0 + sy) * m_iStrideWords + x0;
+            for (int sx = 0; sx < iSrcW; ++sx)
+                drow[sx] = lut[srow[sx]];
+        }
+        return;
+    }
+
     /* Fast path: exact 2x integer scale (320x200 -> 640x400) */
     if (iDstW == iSrcW * 2 && iDstH == iSrcH * 2 && x0 == iDstX && y0 == iDstY && x1 == iDstX + iDstW && y1 == iDstY + iDstH) {
         for (int sy = 0; sy < iSrcH; ++sy) {
@@ -297,8 +308,8 @@ void THRenderTarget::blitIndexedFrame(const uint8_t* pIndices, const uint8_t* pR
         return;
     }
 
-    /* General path with precomputed X lookup (zero per-pixel divisions) */
-    int sx_lut[2048];
+    /* General path with static X lookup (zero per-pixel divisions, off Mac stack) */
+    static int sx_lut[2048];
     int span = x1 - x0;
     if (span > 2048) span = 2048;
     for (int i = 0; i < span; ++i)

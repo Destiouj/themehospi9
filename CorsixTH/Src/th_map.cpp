@@ -28,6 +28,9 @@ SOFTWARE.
 #ifndef CORSIX_TH_MACOS9
 #include <SDL.h>
 #endif
+#ifdef CORSIX_TH_MACOS9
+#include "mac9_sys.h"
+#endif
 #include <new>
 #include "run_length_encoder.h"
 
@@ -199,6 +202,9 @@ bool THMap::loadFromTHFile(const unsigned char* pData, size_t iDataLength,
                            THMapLoadObjectCallback_t fnObjectCallback,
                            void* pCallbackToken)
 {
+#ifdef CORSIX_TH_MACOS9
+    Mac9_SetCaption("ThemeHospi9 - Loading level map...");
+#endif
     if(iDataLength < 163948 || !setSize(128, 128))
         return false;
 

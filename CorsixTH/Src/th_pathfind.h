@@ -140,6 +140,14 @@ protected:
     int m_iDirtyCount;
     int m_iOpenCount;
     int m_iOpenSize;
+
+    /* Fast 1-pass cached reverse-BFS reachability map for isReachableFromHospital
+     * (replaces 512 separate full-map Dijkstra searches on level load). */
+    uint8_t *m_pReachCache;
+    const THMap *m_pReachMap;
+    int m_iReachW;
+    int m_iReachH;
+    uint32_t m_uReachStamp;
 };
 
 #endif // CORSIX_TH_TH_PATHFIND_H_
