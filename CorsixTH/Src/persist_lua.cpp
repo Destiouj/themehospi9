@@ -21,6 +21,9 @@ SOFTWARE.
 */
 
 #include "persist_lua.h"
+#ifdef CORSIX_TH_MACOS9
+extern "C" FILE *Mac9_FOpen(const char *filename, const char *mode);
+#endif
 #include <string.h>
 #include <errno.h>
 #include <math.h>
