@@ -317,22 +317,27 @@ static int l_transcode_xmi(lua_State *L)
     return 1;
 }
 
-static int l_music_stub_nil(lua_State *L)
+static int l_music_load(lua_State *L)
 {
-    lua_pushnil(L);
-    lua_pushliteral(L, "MIDI music playback not enabled on Mac OS 9");
-    return 2;
+    /* Return a lightweight dummy music handle so CorsixTH audio.lua does not error */
+    lua_newtable(L);
+    return 1;
 }
 
-static int l_music_stub_async(lua_State *L)
+static int l_music_load_async(lua_State *L)
 {
     if (lua_isfunction(L, 2)) {
         lua_pushvalue(L, 2);
-        lua_pushnil(L);
-        lua_pushliteral(L, "MIDI music playback not enabled on Mac OS 9");
-        lua_call(L, 2, 0);
+        lua_newtable(L);
+        lua_call(L, 1, 0);
     }
     return 0;
+}
+
+static int l_music_play(lua_State *L)
+{
+    lua_pushboolean(L, 1);
+    return 1;
 }
 
 static int l_music_stub_noop(lua_State *L)
@@ -350,9 +355,9 @@ static int l_music_stub_false(lua_State *L)
 static const struct luaL_reg sdl_audiolib[] = {
     {"init", l_audio_init},
     {"transcodeXmiToMid", l_transcode_xmi},
-    {"loadMusic", l_music_stub_nil},
-    {"loadMusicAsync", l_music_stub_async},
-    {"playMusic", l_music_stub_nil},
+    {"loadMusic", l_music_load},
+    {"loadMusicAsync", l_music_load_async},
+    {"playMusic", l_music_play},
     {"stopMusic", l_music_stub_noop},
     {"pauseMusic", l_music_stub_false},
     {"resumeMusic", l_music_stub_false},
