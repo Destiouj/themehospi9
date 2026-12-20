@@ -142,12 +142,16 @@ protected:
     int m_iOpenSize;
 
     /* Fast 1-pass cached reverse-BFS reachability map for isReachableFromHospital
-     * (replaces 512 separate full-map Dijkstra searches on level load). */
-    uint8_t *m_pReachCache;
+     * (replaces 512 separate full-map Dijkstra searches on level load).
+     * Stores nearest reachable hospital tile index (y * w + x), or -1 if unreachable. */
+    int32_t *m_pReachCache;
     const THMap *m_pReachMap;
     int m_iReachW;
     int m_iReachH;
     uint32_t m_uReachStamp;
+    bool m_bHasReachEnd;
+    int m_iReachEndX;
+    int m_iReachEndY;
 };
 
 #endif // CORSIX_TH_TH_PATHFIND_H_

@@ -158,6 +158,7 @@ bool THRenderTarget::endFrame()
         m_pCursor->draw(this, m_iCursorX, m_iCursorY);
 
     presentNow();
+    Mac9_SetCaption("ThemeHospi9");
     return true;
 }
 

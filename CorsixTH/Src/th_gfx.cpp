@@ -119,11 +119,13 @@ bool THAnimationManager::loadFromTHFile(
     {
         const unsigned char* pRaw = pFrameData + i * sizeof(th_frame_t);
         uint32_t list_index = th_read_le32(pRaw);
-        uint16_t next = th_read_le16(pRaw + 6);
+        uint8_t sound = pRaw[6];
+        uint8_t flags = pRaw[7];
+        uint16_t next = th_read_le16(pRaw + 8);
         m_pFrames[i].iListIndex = list_index < iListCount ? list_index : 0;
         m_pFrames[i].iNextFrame = next < m_iFrameCount ? next : 0;
-        m_pFrames[i].iSound = pRaw[8];
-        m_pFrames[i].iFlags = pRaw[9];
+        m_pFrames[i].iSound = sound;
+        m_pFrames[i].iFlags = flags;
         // Bounding box fields initialised later
         m_pFrames[i].iMarkerX = 0;
         m_pFrames[i].iMarkerY = 0;
@@ -220,6 +222,7 @@ void THAnimationManager::setAnimationAltPaletteMap(unsigned int iAnimation, cons
 
     unsigned int iFrame = m_pFirstFrames[iAnimation];
     unsigned int iFirstFrame = iFrame;
+    unsigned int iSteps = 0;
     do
     {
         unsigned int iListIndex = m_pFrames[iFrame].iListIndex;
@@ -233,7 +236,7 @@ void THAnimationManager::setAnimationAltPaletteMap(unsigned int iAnimation, cons
             m_pSpriteSheet->setSpriteAltPaletteMap(pElement->iSprite, pMap);
         }
         iFrame = m_pFrames[iFrame].iNextFrame;
-    } while(iFrame != iFirstFrame);
+    } while(iFrame != iFirstFrame && ++iSteps < m_iFrameCount);
 }
 
 bool THAnimationManager::setFrameMarker(unsigned int iFrame, int iX, int iY)

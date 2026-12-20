@@ -211,6 +211,8 @@ extern "C" void Mac9_SetCaption(const char *caption)
 {
     if (!caption)
         return;
+    if (strcmp(g_caption, caption) == 0)
+        return;
     strncpy(g_caption, caption, sizeof(g_caption) - 1);
     g_caption[sizeof(g_caption) - 1] = '\0';
     if (g_win) {

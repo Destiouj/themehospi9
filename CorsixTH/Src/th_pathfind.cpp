@@ -48,6 +48,9 @@ THPathfinder::THPathfinder()
     m_iReachW = 0;
     m_iReachH = 0;
     m_uReachStamp = 0;
+    m_bHasReachEnd = false;
+    m_iReachEndX = -1;
+    m_iReachEndY = -1;
 }
 
 THPathfinder::~THPathfinder()
@@ -75,11 +78,13 @@ void THPathfinder::setDefaultMap(const THMap *pMap)
 {
     m_pDefaultMap = pMap;
     m_pReachMap = NULL;
+    m_bHasReachEnd = false;
 }
 
 #define Pathing_Init() \
     int iWidth = pMap->getWidth(); \
     m_pDestination = NULL; \
+    m_bHasReachEnd = false; \
     _allocNodeCache(iWidth, pMap->getHeight()); \
     node_t *pNode = m_pNodes + iStartY * iWidth + iStartX; \
     pNode->prev = NULL; \
@@ -187,12 +192,13 @@ bool THPathfinder::findPath(const THMap *pMap, int iStartX, int iStartY, int iEn
 
 bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStartY)
 {
+    m_pDestination = NULL;
+    m_bHasReachEnd = false;
     if(pMap == NULL)
         pMap = m_pDefaultMap;
     if(pMap == NULL || pMap->getNode(iStartX, iStartY) == NULL
         || (pMap->getNodeUnchecked(iStartX, iStartY)->iFlags & THMN_Passable) == 0)
     {
-        m_pDestination = NULL;
         return false;
     }
 
@@ -201,7 +207,7 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
     int iTotal = iW * iH;
 
     /* Cache a single reverse-BFS from all THMN_Hospital tiles (valid for 200ms).
-     * Turns World:calculateSpawnTiles()'s 512 full-map Dijkstra searches into ONE 0.5ms BFS! */
+     * Stores the nearest reachable hospital tile index (or -1) so getPathEnd() works too. */
     uint32_t uNow = 0;
 #ifdef CORSIX_TH_MACOS9
     uNow = Mac9_GetTicks();
@@ -220,11 +226,13 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
         if (m_pReachCache == NULL || m_iReachW != iW || m_iReachH != iH)
         {
             delete[] m_pReachCache;
-            m_pReachCache = new uint8_t[iTotal];
+            m_pReachCache = new int32_t[iTotal];
             m_iReachW = iW;
             m_iReachH = iH;
         }
-        memset(m_pReachCache, 0, (size_t)iTotal);
+        for (int i = 0; i < iTotal; ++i)
+            m_pReachCache[i] = -1;
+
         int *pQueue = new int[iTotal];
         int iHead = 0, iTail = 0;
 
@@ -236,7 +244,7 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
                 if ((f & THMN_Hospital) && (f & THMN_Passable))
                 {
                     int idx = y * iW + x;
-                    m_pReachCache[idx] = 1;
+                    m_pReachCache[idx] = idx;
                     pQueue[iTail++] = idx;
                 }
             }
@@ -245,18 +253,19 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
         while (iHead < iTail)
         {
             int cur = pQueue[iHead++];
+            int32_t dest = m_pReachCache[cur];
             int cx = cur % iW;
             int cy = cur / iW;
             /* Reverse edges: a neighbour n can reach cur if n is passable and n can travel to cur */
             if (cx > 0)
             {
                 int ni = cur - 1;
-                if (!m_pReachCache[ni])
+                if (m_pReachCache[ni] < 0)
                 {
                     uint32_t nf = pMap->getNodeUnchecked(cx - 1, cy)->iFlags;
                     if ((nf & THMN_Passable) && (nf & THMN_CanTravelE))
                     {
-                        m_pReachCache[ni] = 1;
+                        m_pReachCache[ni] = dest;
                         pQueue[iTail++] = ni;
                     }
                 }
@@ -264,12 +273,12 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
             if (cx + 1 < iW)
             {
                 int ni = cur + 1;
-                if (!m_pReachCache[ni])
+                if (m_pReachCache[ni] < 0)
                 {
                     uint32_t nf = pMap->getNodeUnchecked(cx + 1, cy)->iFlags;
                     if ((nf & THMN_Passable) && (nf & THMN_CanTravelW))
                     {
-                        m_pReachCache[ni] = 1;
+                        m_pReachCache[ni] = dest;
                         pQueue[iTail++] = ni;
                     }
                 }
@@ -277,12 +286,12 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
             if (cy > 0)
             {
                 int ni = cur - iW;
-                if (!m_pReachCache[ni])
+                if (m_pReachCache[ni] < 0)
                 {
                     uint32_t nf = pMap->getNodeUnchecked(cx, cy - 1)->iFlags;
                     if ((nf & THMN_Passable) && (nf & THMN_CanTravelS))
                     {
-                        m_pReachCache[ni] = 1;
+                        m_pReachCache[ni] = dest;
                         pQueue[iTail++] = ni;
                     }
                 }
@@ -290,12 +299,12 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
             if (cy + 1 < iH)
             {
                 int ni = cur + iW;
-                if (!m_pReachCache[ni])
+                if (m_pReachCache[ni] < 0)
                 {
                     uint32_t nf = pMap->getNodeUnchecked(cx, cy + 1)->iFlags;
                     if ((nf & THMN_Passable) && (nf & THMN_CanTravelN))
                     {
-                        m_pReachCache[ni] = 1;
+                        m_pReachCache[ni] = dest;
                         pQueue[iTail++] = ni;
                     }
                 }
@@ -305,9 +314,18 @@ bool THPathfinder::findPathToHospital(const THMap *pMap, int iStartX, int iStart
         delete[] pQueue;
         m_pReachMap = pMap;
         m_uReachStamp = uNow;
+#ifdef CORSIX_TH_MACOS9
+        Mac9_SetCaption("ThemeHospi9 - Loading hospital...");
+#endif
     }
 
-    return m_pReachCache[iStartY * iW + iStartX] != 0;
+    int32_t dest = m_pReachCache[iStartY * iW + iStartX];
+    if (dest < 0)
+        return false;
+    m_bHasReachEnd = true;
+    m_iReachEndX = dest % iW;
+    m_iReachEndY = dest / iW;
+    return true;
 }
 
 bool THPathfinder::findIdleTile(const THMap *pMap, int iStartX, int iStartY, int iN)
@@ -544,19 +562,27 @@ int THPathfinder::getPathLength() const
 
 bool THPathfinder::getPathEnd(int* pX, int* pY) const
 {
-    if(m_pDestination == NULL)
+    if(m_pDestination != NULL)
     {
         if(pX)
-            *pX = -1;
+            *pX = m_pDestination->x;
         if(pY)
-            *pY = -1;
-        return false;
+            *pY = m_pDestination->y;
+        return true;
+    }
+    if(m_bHasReachEnd)
+    {
+        if(pX)
+            *pX = m_iReachEndX;
+        if(pY)
+            *pY = m_iReachEndY;
+        return true;
     }
     if(pX)
-        *pX = m_pDestination->x;
+        *pX = -1;
     if(pY)
-        *pY = m_pDestination->y;
-    return true;
+        *pY = -1;
+    return false;
 }
 
 void THPathfinder::pushResult(lua_State *L) const
