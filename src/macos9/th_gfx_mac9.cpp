@@ -434,6 +434,7 @@ void THRawBitmap::draw(THRenderTarget* pCanvas, int iX, int iY, int iSrcX, int i
 
 THSpriteSheet::THSpriteSheet()
     : m_pSprites(NULL)
+    , m_pPixelArena(NULL)
     , m_pPalette(NULL)
     , m_iSpriteCount(0)
 {
@@ -446,12 +447,10 @@ THSpriteSheet::~THSpriteSheet()
 
 void THSpriteSheet::_freeSprites()
 {
-    if (m_pSprites) {
-        for (unsigned int i = 0; i < m_iSpriteCount; ++i)
-            delete[] m_pSprites[i].pData;
-        delete[] m_pSprites;
-        m_pSprites = NULL;
-    }
+    delete[] m_pPixelArena;
+    m_pPixelArena = NULL;
+    delete[] m_pSprites;
+    m_pSprites = NULL;
     m_iSpriteCount = 0;
 }
 
@@ -477,6 +476,28 @@ bool THSpriteSheet::loadFromTHFile(const unsigned char* pTableData, size_t iTabl
         return false;
     m_iSpriteCount = iCount;
 
+    /* Pass 1: compute total pixel bytes so all sprites live in ONE contiguous arena
+     * (avoids 7,000+ O(N) Classic Mac OS NewPtr calls on startup!). */
+    size_t total_bytes = 0;
+    for (unsigned int i = 0; i < iCount; ++i) {
+        const unsigned char* entry = pTableData + i * 6;
+        uint32_t pos = th_read_le32(entry);
+        unsigned int w = entry[4];
+        unsigned int h = entry[5];
+        if (w > 0 && h > 0 && pos < iChunkDataLength)
+            total_bytes += (size_t)w * (size_t)h;
+    }
+
+    if (total_bytes > 0) {
+        m_pPixelArena = new (std::nothrow) unsigned char[total_bytes];
+        if (!m_pPixelArena) {
+            _freeSprites();
+            return false;
+        }
+    }
+
+    /* Pass 2: decode each sprite directly into its slice of m_pPixelArena */
+    size_t offset = 0;
     for (unsigned int i = 0; i < iCount; ++i) {
         const unsigned char* entry = pTableData + i * 6;
         uint32_t pos = th_read_le32(entry);
@@ -491,7 +512,9 @@ bool THSpriteSheet::loadFromTHFile(const unsigned char* pTableData, size_t iTabl
         if (w == 0 || h == 0 || pos >= iChunkDataLength)
             continue;
 
-        THChunkRenderer oRenderer((int)w, (int)h);
+        unsigned char* slice = m_pPixelArena + offset;
+        offset += (size_t)w * (size_t)h;
+        THChunkRenderer oRenderer((int)w, (int)h, slice);
         oRenderer.decodeChunks(pChunkData + pos, (int)(iChunkDataLength - pos), bComplexChunks);
         m_pSprites[i].pData = oRenderer.takeData();
     }

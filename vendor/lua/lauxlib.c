@@ -13,6 +13,7 @@
 #include <string.h>
 #ifdef CORSIX_TH_MACOS9
 #include "mac9_fopen_hook.h"
+#include "core/core.h"
 #endif
 
 
@@ -630,12 +631,21 @@ LUALIB_API int (luaL_loadstring) (lua_State *L, const char *s) {
 static void *l_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
   (void)ud;
   (void)osize;
+#ifdef CORSIX_TH_MACOS9
+  if (nsize == 0) {
+    au_free(ptr);
+    return NULL;
+  }
+  else
+    return au_try_realloc(ptr, nsize);
+#else
   if (nsize == 0) {
     free(ptr);
     return NULL;
   }
   else
     return realloc(ptr, nsize);
+#endif
 }
 
 

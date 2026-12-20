@@ -2,6 +2,9 @@
 #include "mac9_sys.h"
 #include "mac9_net_glue.h"
 #include "version.h"
+extern "C" {
+#include "core/core.h"
+}
 
 #include <ctype.h>
 #include <stdio.h>
@@ -559,6 +562,10 @@ extern "C" FILE *Mac9_FOpen(const char *filename, const char *mode)
         /* Fallback for top-level filename without leading colon */
         f = fopen(target + 1, mode);
     }
+    if (f) {
+        /* 64 KB stdio buffer cuts Mac OS 9 FSRead syscalls by ~64x */
+        setvbuf(f, NULL, _IOFBF, 65536);
+    }
     return f;
 }
 
@@ -592,10 +599,36 @@ extern "C" bool Mac9_ResolvePathToFSSpec(const char *path, FSSpec *out_spec)
     return (err == noErr || err == fnfErr);
 }
 
+static void *mac9_heap_get(size_t n, unsigned how)
+{
+    (void)how;
+    return (void *)NewPtr((Size)n);
+}
+
+static void mac9_heap_release(void *p)
+{
+    if (p)
+        DisposePtr((Ptr)p);
+}
+
+static bool mac9_heap_resize(void *p, size_t n)
+{
+    if (!p)
+        return false;
+    SetPtrSize((Ptr)p, (Size)n);
+    return MemError() == noErr;
+}
+
 extern "C" void Mac9_Init(void)
 {
     if (g_inited)
         return;
+
+    /* Enable O(1) 32KB-slab allocator before Lua & CorsixTH do 30,000+ small allocations */
+    if (!au_heap_enabled()) {
+        au_heap_enable(mac9_heap_get, mac9_heap_release);
+        au_heap_set_resize(mac9_heap_resize);
+    }
 
     InitGraf(&qd.thePort);
     InitFonts();

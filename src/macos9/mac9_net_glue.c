@@ -1,4 +1,5 @@
-/* Open Transport + mbedTLS + GitHub Releases updater & version picker glue for ThemeHospi9. */
+/* Open Transport + mbedTLS + GitHub Releases updater & version picker glue for ThemeHospi9.
+ * Lazy-initializes Open Transport & X.509 root CA store after game startup so boot is fast! */
 #include "mac9_net_glue.h"
 #include "mac9_sys.h"
 #include "updater.h"
@@ -18,34 +19,62 @@ static AuMacEntropy *g_entropy = NULL;
 static AuOtNet *g_ot = NULL;
 static AuNet *g_net = NULL;
 static AuRootStore *g_roots = NULL;
-static bool g_inited = false;
+static bool *g_running_flag = NULL;
+static bool g_registered = false;
+static bool g_net_ready = false;
+static bool g_net_failed = false;
+static uint32_t g_defer_until_ms = 0;
 
-void Mac9Net_Init(bool *running_flag)
+static bool ensure_net_ready(bool auto_check)
 {
-    if (g_inited)
-        return;
-    g_inited = true;
+    if (g_net_ready)
+        return g_net != NULL;
+    if (g_net_failed)
+        return false;
 
     g_entropy = au_mac_entropy_new();
     long err = 0;
     g_ot = au_ot_net_new(g_entropy, &err);
-    if (!g_ot)
-        return;
+    if (!g_ot) {
+        g_net_failed = true;
+        return false;
+    }
 
     g_net = au_net_new(au_ot_net_ops(g_ot));
-    if (!g_net)
-        return;
+    if (!g_net) {
+        g_net_failed = true;
+        return false;
+    }
 
     char rerr[128] = {0};
     g_roots = au_roots_load(kEmbeddedRoots, sizeof(kEmbeddedRoots), rerr, sizeof(rerr));
     if (g_roots)
         au_net_set_roots(g_net, g_roots);
 
-    updater_init(g_net, running_flag, true, NULL);
+    updater_init(g_net, g_running_flag, auto_check, NULL);
+    g_net_ready = true;
+    return true;
+}
+
+void Mac9Net_Init(bool *running_flag)
+{
+    if (g_registered)
+        return;
+    g_registered = true;
+    g_running_flag = running_flag;
+    /* Defer parsing 140 X.509 root certs until 4s into gameplay/menu so launch is fast */
+    g_defer_until_ms = Mac9_GetTicks() + 4000u;
 }
 
 void Mac9Net_Pump(void)
 {
+    if (!g_registered)
+        return;
+    if (!g_net_ready && !g_net_failed) {
+        if (Mac9_GetTicks() < g_defer_until_ms)
+            return;
+        ensure_net_ready(true);
+    }
     if (!g_net)
         return;
     if (au_net_active(g_net) > 0 || updater_busy()) {
@@ -68,7 +97,7 @@ bool Mac9Net_IsBusy(void)
 
 void Mac9Net_CheckUpdates(void)
 {
-    if (!g_net) {
+    if (!ensure_net_ready(false)) {
         Mac9_ShowCursor(true);
         Str255 p;
         Mac9_ToPStr("Open Transport networking is unavailable.", p);
@@ -82,7 +111,7 @@ void Mac9Net_CheckUpdates(void)
 
 void Mac9Net_OpenVersions(void)
 {
-    if (!g_net) {
+    if (!ensure_net_ready(false)) {
         Mac9_ShowCursor(true);
         Str255 p;
         Mac9_ToPStr("Open Transport networking is unavailable.", p);
@@ -96,7 +125,7 @@ void Mac9Net_OpenVersions(void)
 
 void Mac9Net_Shutdown(void)
 {
-    if (!g_inited)
+    if (!g_registered)
         return;
     if (g_net) {
         updater_shutdown();
@@ -116,5 +145,6 @@ void Mac9Net_Shutdown(void)
         g_entropy = NULL;
     }
     updater_finish_relaunch();
-    g_inited = false;
+    g_net_ready = false;
+    g_registered = false;
 }

@@ -182,6 +182,7 @@ protected:
     };
 
     sprite_t* m_pSprites;
+    unsigned char* m_pPixelArena;
     const THPalette* m_pPalette;
     unsigned int m_iSpriteCount;
 

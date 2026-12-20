@@ -361,10 +361,31 @@ static int g_read (lua_State *L, FILE *f, int first) {
           case 'l':  /* line */
             success = read_line(L, f);
             break;
-          case 'a':  /* file */
-            read_chars(L, f, ~((size_t)0));  /* read MAX_SIZE_T chars */
+          case 'a': {  /* file */
+            long cur = ftell(f);
+            if (cur >= 0 && fseek(f, 0, SEEK_END) == 0) {
+              long end = ftell(f);
+              if (end >= cur && fseek(f, cur, SEEK_SET) == 0) {
+                size_t rem = (size_t)(end - cur);
+                if (rem == 0) {
+                  lua_pushliteral(L, "");
+                  success = 1;
+                  break;
+                }
+                char *buf = (char *)malloc(rem);
+                if (buf != NULL) {
+                  size_t got = fread(buf, 1, rem, f);
+                  lua_pushlstring(L, buf, got);
+                  free(buf);
+                  success = 1;
+                  break;
+                }
+              }
+            }
+            read_chars(L, f, ~((size_t)0));  /* fallback */
             success = 1; /* always success */
             break;
+          }
           default:
             return luaL_argerror(L, n, "invalid format");
         }
