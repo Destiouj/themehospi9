@@ -6,6 +6,7 @@
 
 #include "net/net.h"
 #include "net/roots.h"
+#include "platform/macos9/appearance.h"
 #include "platform/macos9/entropy.h"
 #include "platform/macos9/net_ot.h"
 
@@ -32,7 +33,8 @@ static bool ensure_net_ready(bool auto_check)
     if (g_net_failed)
         return false;
 
-    g_entropy = au_mac_entropy_new();
+    if (!g_entropy)
+        g_entropy = au_mac_entropy_new();
     long err = 0;
     g_ot = au_ot_net_new(g_entropy, &err);
     if (!g_ot) {
@@ -62,7 +64,9 @@ void Mac9Net_Init(bool *running_flag)
         return;
     g_registered = true;
     g_running_flag = running_flag;
-    /* Defer parsing 140 X.509 root certs until 4s into gameplay/menu so launch is fast */
+    RegisterAppearanceClient();
+    /* Seed entropy early from user/system events while deferring Open Transport & X.509 roots */
+    g_entropy = au_mac_entropy_new();
     g_defer_until_ms = Mac9_GetTicks() + 4000u;
 }
 
@@ -70,22 +74,28 @@ void Mac9Net_Pump(void)
 {
     if (!g_registered)
         return;
+    if (g_entropy)
+        au_mac_entropy_idle(g_entropy);
     if (!g_net_ready && !g_net_failed) {
         if (Mac9_GetTicks() < g_defer_until_ms)
             return;
         ensure_net_ready(true);
     }
-    if (!g_net)
-        return;
-    if (au_net_active(g_net) > 0 || updater_busy()) {
+    if (g_net)
         au_net_pump(g_net);
-    }
-    updater_idle();
+    if (g_ot)
+        au_ot_net_idle(g_ot);
+    if (g_net)
+        updater_idle();
 }
 
 bool Mac9Net_HandleEvent(EventRecord *ev)
 {
-    if (!g_net || !ev)
+    if (!ev)
+        return false;
+    if (g_entropy)
+        au_mac_entropy_event(g_entropy, ev);
+    if (!g_net)
         return false;
     return updater_handle_event(ev);
 }
