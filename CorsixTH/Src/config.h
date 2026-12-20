@@ -25,6 +25,12 @@
 #define __STDC_CONSTANT_MACROS
 #endif
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef _MSC_VER
+#include <strings.h>
+#endif
 #define CORSIX_TH_HAS_STDINT_H 1
 #include <stdint.h>
 
