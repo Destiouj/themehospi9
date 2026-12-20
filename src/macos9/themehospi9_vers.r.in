@@ -1,0 +1,21 @@
+#include "MacTypes.r"
+
+resource 'vers' (1) {
+	0x@TH9_VERS_MAJOR@,
+	0x@TH9_VERS_MINOR@,
+	@TH9_VERS_STAGE@,
+	0,
+	verUS,
+	"@TH9_VERSION@",
+	"@TH9_VERSION@, ThemeHospi9 (CorsixTH v0.40 for Mac OS 9)"
+};
+
+resource 'vers' (2) {
+	0x@TH9_VERS_MAJOR@,
+	0x@TH9_VERS_MINOR@,
+	@TH9_VERS_STAGE@,
+	0,
+	verUS,
+	"@TH9_VERSION@",
+	"ThemeHospi9 @TH9_VERSION@"
+};

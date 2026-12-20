@@ -1,0 +1,6 @@
+build/
+toolchain/Retro68/
+toolchain/build/
+__pycache__/
+*.pyc
+.DS_Store

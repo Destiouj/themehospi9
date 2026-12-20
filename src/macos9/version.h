@@ -1,0 +1,6 @@
+#ifndef THEMEHOSPI9_VERSION_H
+#define THEMEHOSPI9_VERSION_H
+
+#define THEMEHOSPI9_VERSION "0.1.0"
+
+#endif
