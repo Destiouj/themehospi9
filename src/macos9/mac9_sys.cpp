@@ -513,25 +513,22 @@ static void posix_to_hfs(const char *path, char *out, size_t cap)
     out[pos] = '\0';
 }
 
-extern "C" FILE *__real_fopen(const char *filename, const char *mode);
-extern "C" FILE *__real_freopen(const char *filename, const char *mode, FILE *stream);
-
-extern "C" FILE *__wrap_fopen(const char *filename, const char *mode)
+extern "C" FILE *Mac9_FOpen(const char *filename, const char *mode)
 {
     if (!filename)
-        return __real_fopen(filename, mode);
+        return fopen(filename, mode);
     char hfs[512];
     posix_to_hfs(filename, hfs, sizeof(hfs));
-    return __real_fopen(hfs[0] ? hfs : filename, mode);
+    return fopen(hfs[0] ? hfs : filename, mode);
 }
 
-extern "C" FILE *__wrap_freopen(const char *filename, const char *mode, FILE *stream)
+extern "C" FILE *Mac9_FReopen(const char *filename, const char *mode, FILE *stream)
 {
     if (!filename)
-        return __real_freopen(filename, mode, stream);
+        return freopen(filename, mode, stream);
     char hfs[512];
     posix_to_hfs(filename, hfs, sizeof(hfs));
-    return __real_freopen(hfs[0] ? hfs : filename, mode, stream);
+    return freopen(hfs[0] ? hfs : filename, mode, stream);
 }
 
 extern "C" bool Mac9_ResolvePathToFSSpec(const char *path, FSSpec *out_spec)

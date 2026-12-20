@@ -1311,7 +1311,11 @@ static int l_persist_dofile(lua_State *L)
     lua_settop(L, 1);
 
     // Read entire file into memory
+#ifdef CORSIX_TH_MACOS9
+    FILE *fFile = Mac9_FOpen(sFilename, "r");
+#else
     FILE *fFile = fopen(sFilename, "r");
+#endif
     if(fFile == NULL)
     {
         const char *sError = strerror(errno);

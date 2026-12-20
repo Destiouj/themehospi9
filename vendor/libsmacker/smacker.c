@@ -10,6 +10,9 @@
 */
 
 #include "smacker.h"
+#ifdef CORSIX_TH_MACOS9
+#include "mac9_fopen_hook.h"
+#endif
 
 #include "smk_malloc.h"
 

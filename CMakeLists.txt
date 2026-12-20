@@ -145,10 +145,6 @@ if(THEMEHOSPI9_MACOS9)
         CORSIX_TH_USE_MAC9_RENDERER=1
         CORSIX_TH_USE_LIBSMACKER=1
     )
-    target_link_options(ThemeHospi9 PRIVATE
-        -Wl,--wrap=fopen
-        -Wl,--wrap=freopen
-    )
     target_link_libraries(ThemeHospi9 m)
 
     add_application(ThemeHospi9SEA

@@ -11,6 +11,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#ifdef CORSIX_TH_MACOS9
+#include "mac9_fopen_hook.h"
+#endif
 
 
 #define loadlib_c

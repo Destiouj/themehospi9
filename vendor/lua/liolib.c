@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef CORSIX_TH_MACOS9
+#include "mac9_fopen_hook.h"
+#endif
 
 #define liolib_c
 #define LUA_LIB
