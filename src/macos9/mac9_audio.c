@@ -105,41 +105,40 @@ static int16_t g_hw_pcm[kAudHwBufs][kAudHwFrames * 2];
 static ThExtSoundHeader g_hw_hdr[kAudHwBufs];
 static volatile bool g_shutting_down = false;
 
+static Ptr find_sm_sym(ConnectionID conn, const unsigned char *name)
+{
+    Ptr sym = NULL;
+    SymClass cls;
+    if (FindSymbol(conn, (ConstStr255Param)name, &sym, &cls) != noErr)
+        return NULL;
+    return sym;
+}
+
 static bool resolve_sound_manager(void)
 {
     if (g_sm.tried)
         return g_sm.ok;
     g_sm.tried = true;
 
-    CFragConnectionID conn = NULL;
+    ConnectionID conn;
     Ptr main_addr = NULL;
     Str255 err_name;
-    OSErr err = GetSharedLibrary((ConstStr255Param)"\pInterfaceLib",
-                                 kPowerPCCFragArch, kReferenceCFrag,
+    OSErr err = GetSharedLibrary((ConstStr63Param)"\pInterfaceLib",
+                                 kPowerPCArch, kReferenceCFrag,
                                  &conn, &main_addr, err_name);
-    if (err != noErr || !conn)
+    if (err != noErr)
         return false;
 
-    CFragSymbolClass sym_cls;
-    Ptr sym = NULL;
-#define LOAD_SM(name, field)                                                       \
-    do {                                                                           \
-        sym = NULL;                                                                \
-        if (FindSymbol(conn, (ConstStr255Param)"\p" #name, &sym, &sym_cls) != noErr || !sym) \
-            return false;                                                          \
-        g_sm.field = (name##Fn)sym;                                                \
-    } while (0)
+    g_sm.SndNewChannel = (SndNewChannelFn)find_sm_sym(conn, (const unsigned char *)"\pSndNewChannel");
+    g_sm.SndDisposeChannel = (SndDisposeChannelFn)find_sm_sym(conn, (const unsigned char *)"\pSndDisposeChannel");
+    g_sm.SndDoCommand = (SndDoCommandFn)find_sm_sym(conn, (const unsigned char *)"\pSndDoCommand");
+    g_sm.SndDoImmediate = (SndDoImmediateFn)find_sm_sym(conn, (const unsigned char *)"\pSndDoImmediate");
+    g_sm.NewRoutineDesc = (NewRoutineDescFn)find_sm_sym(conn, (const unsigned char *)"\pNewRoutineDescriptor");
+    g_sm.DisposeRoutineDesc = (DisposeRoutineDescFn)find_sm_sym(conn, (const unsigned char *)"\pDisposeRoutineDescriptor");
 
-    LOAD_SM(SndNewChannel, SndNewChannel);
-    LOAD_SM(SndDisposeChannel, SndDisposeChannel);
-    LOAD_SM(SndDoCommand, SndDoCommand);
-    LOAD_SM(SndDoImmediate, SndDoImmediate);
-    LOAD_SM(NewRoutineDesc, NewRoutineDesc);
-    LOAD_SM(DisposeRoutineDesc, DisposeRoutineDesc);
-#undef LOAD_SM
-
-    g_sm.ok = true;
-    return true;
+    g_sm.ok = g_sm.SndNewChannel && g_sm.SndDisposeChannel && g_sm.SndDoCommand &&
+              g_sm.SndDoImmediate && g_sm.NewRoutineDesc && g_sm.DisposeRoutineDesc;
+    return g_sm.ok;
 }
 
 static inline int16_t read_sample(const uint8_t *pcm, uint32_t frame, int ch, int channels, int bits)

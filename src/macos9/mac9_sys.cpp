@@ -332,7 +332,7 @@ extern "C" void Mac9_PumpToolboxEvents(void)
 
                     int mx, my;
                     map_local_mouse(local, &mx, &my);
-                    int btn = ((ev.modifiers & (optionKey | controlKey)) != 0) ? 3 : 1;
+                    int btn = ((ev.modifiers & (optionKey | 0x1000)) != 0) ? 3 : 1;
                     g_mouse_down_btn = btn;
 
                     Mac9Event me;
@@ -520,8 +520,9 @@ extern "C" void Mac9_Init(void)
         DrawMenuBar();
     }
 
-    /* Capture app launch directory */
-    HGetVol(NULL, &g_app_vref, &g_app_dirid);
+    /* 0, 0 in FSMakeFSSpec resolves relative to the application directory */
+    g_app_vref = 0;
+    g_app_dirid = 0;
     g_start_us = raw_us();
     g_inited = true;
 }
