@@ -92,7 +92,10 @@ bool THMovie::load(const char* szFilepath)
 
 void THMovie::unload()
 {
-    stop();
+    if (m_bPlaying) {
+        m_bPlaying = false;
+        Mac9Audio_MovieStop();
+    }
     if (m_pSmk) {
         smk_close(m_pSmk);
         m_pSmk = NULL;
@@ -159,6 +162,10 @@ void THMovie::stop()
     if (m_bPlaying) {
         m_bPlaying = false;
         Mac9Audio_MovieStop();
+        Mac9Event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = MAC9_EV_MOVIE_OVER;
+        Mac9_PushEvent(&ev);
     }
 }
 
@@ -175,21 +182,26 @@ void THMovie::refresh()
     if (!m_bPlaying || !m_pSmk)
         return;
 
-    uint64_t elapsed = Mac9_GetMicroseconds() - m_uStartUs;
+    uint64_t now = Mac9_GetMicroseconds();
+    uint64_t elapsed = (now >= m_uStartUs) ? (now - m_uStartUs) : 0;
     unsigned long target_frame = (unsigned long)((double)elapsed / m_dUsPerFrame);
 
+    /* Never starve input if PPC decoding falls behind realtime */
+    if (target_frame > m_uCurFrame + 5) {
+        m_uStartUs = now - (uint64_t)((double)(m_uCurFrame + 1) * m_dUsPerFrame);
+        target_frame = m_uCurFrame + 1;
+    }
+
     bool drew = false;
-    while (m_uCurFrame < target_frame && m_bPlaying) {
+    int steps = 0;
+    while (m_uCurFrame < target_frame && m_bPlaying && steps < 2) {
         char res = smk_next(m_pSmk);
         if (res == SMK_DONE || res == SMK_ERROR) {
             stop();
-            Mac9Event ev;
-            memset(&ev, 0, sizeof(ev));
-            ev.type = MAC9_EV_MOVIE_OVER;
-            Mac9_PushEvent(&ev);
             return;
         }
         m_uCurFrame++;
+        steps++;
         if (m_bHasAudio) {
             const unsigned char* aud = smk_get_audio(m_pSmk, 0);
             unsigned long aud_sz = smk_get_audio_size(m_pSmk, 0);

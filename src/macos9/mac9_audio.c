@@ -17,7 +17,7 @@ enum {
     kAudHwBufs = 4,
     kAudHwFrames = 1024, /* ~46 ms at 22050 Hz */
     kMaxSfxVoices = 16,
-    kMovieRingFrames = 16384,
+    kMovieRingFrames = 32768,
 
     kRecSampledSynth = 5,
     kRecInitStereo = 0x00C0L,
@@ -174,7 +174,7 @@ static bool resolve_sound_manager(void)
     return g_sm.ok;
 }
 
-static inline int16_t read_sample(const uint8_t *pcm, uint32_t frame, int ch, int channels, int bits)
+static inline int16_t read_sample_le(const uint8_t *pcm, uint32_t frame, int ch, int channels, int bits)
 {
     uint32_t idx = frame * (uint32_t)channels + (uint32_t)(ch < channels ? ch : 0);
     if (bits == 8) {
@@ -182,6 +182,17 @@ static inline int16_t read_sample(const uint8_t *pcm, uint32_t frame, int ch, in
     } else {
         const uint8_t *b = pcm + idx * 2;
         return (int16_t)((uint16_t)b[0] | ((uint16_t)b[1] << 8));
+    }
+}
+
+/* libsmacker outputs 16-bit PCM in host byte order (big-endian on PowerPC). */
+static inline int16_t read_sample_host(const uint8_t *pcm, uint32_t frame, int ch, int channels, int bits)
+{
+    uint32_t idx = frame * (uint32_t)channels + (uint32_t)(ch < channels ? ch : 0);
+    if (bits == 8) {
+        return (int16_t)(((int)pcm[idx] - 128) << 8);
+    } else {
+        return ((const int16_t *)pcm)[idx];
     }
 }
 
@@ -208,9 +219,9 @@ static void mix_buffer(int16_t *dst, int frames)
                 sv->finished_pending = true;
                 continue;
             }
-            int32_t sL = read_sample(sv->pcm, frame, 0, sv->channels, sv->bits);
+            int32_t sL = read_sample_le(sv->pcm, frame, 0, sv->channels, sv->bits);
             int32_t sR = (sv->channels > 1)
-                       ? read_sample(sv->pcm, frame, 1, sv->channels, sv->bits)
+                       ? read_sample_le(sv->pcm, frame, 1, sv->channels, sv->bits)
                        : sL;
             L += (sL * sv->volume) >> 7;
             R += (sR * sv->volume) >> 7;
@@ -448,6 +459,24 @@ void Mac9Audio_MovieFeed(const uint8_t *pcm, size_t byte_len)
     if (src_frames == 0)
         return;
 
+    /* Fast path: exact rate match (e.g. 22050 Hz Smacker -> 22050 Hz Sound Manager) */
+    if (g_movie_src_rate == g_out_rate) {
+        for (uint32_t sf = 0; sf < src_frames; ++sf) {
+            if ((g_movie_w - g_movie_r) >= (kMovieRingFrames - 1))
+                break;
+            int16_t sL = read_sample_host(pcm, sf, 0, g_movie_src_ch, g_movie_src_bits);
+            int16_t sR = (g_movie_src_ch > 1)
+                       ? read_sample_host(pcm, sf, 1, g_movie_src_ch, g_movie_src_bits)
+                       : sL;
+            uint32_t slot = g_movie_w & (kMovieRingFrames - 1);
+            g_movie_ring[slot * 2] = sL;
+            g_movie_ring[slot * 2 + 1] = sR;
+            g_movie_w++;
+        }
+        pump_hw_buffers();
+        return;
+    }
+
     uint32_t dst_frames = (uint32_t)(((uint64_t)src_frames * (uint64_t)g_out_rate) / (uint64_t)g_movie_src_rate);
     if (dst_frames == 0)
         return;
@@ -461,9 +490,9 @@ void Mac9Audio_MovieFeed(const uint8_t *pcm, size_t byte_len)
         uint32_t sf = pos_fp >> 16;
         if (sf >= src_frames)
             sf = src_frames - 1;
-        int16_t sL = read_sample(pcm, sf, 0, g_movie_src_ch, g_movie_src_bits);
+        int16_t sL = read_sample_host(pcm, sf, 0, g_movie_src_ch, g_movie_src_bits);
         int16_t sR = (g_movie_src_ch > 1)
-                   ? read_sample(pcm, sf, 1, g_movie_src_ch, g_movie_src_bits)
+                   ? read_sample_host(pcm, sf, 1, g_movie_src_ch, g_movie_src_bits)
                    : sL;
         uint32_t slot = g_movie_w & (kMovieRingFrames - 1);
         g_movie_ring[slot * 2] = sL;
@@ -480,6 +509,20 @@ void Mac9Audio_MovieStop(void)
     g_movie_active = false;
     g_movie_r = 0;
     g_movie_w = 0;
+    /* Immediately flush any queued movie buffers so skipping cuts audio cleanly */
+    if (g_ready && g_chan) {
+        g_cb.generation = (g_cb.generation + 1u) & 0x0FFFu;
+        g_cb.done_mask = 0;
+        mem_barrier();
+        ThSndCommand cmd;
+        cmd.cmd = kRecFlushCmd;
+        cmd.param1 = 0;
+        cmd.param2 = 0;
+        g_sm.SndDoImmediate(g_chan, &cmd);
+        cmd.cmd = kRecQuietCmd;
+        g_sm.SndDoImmediate(g_chan, &cmd);
+        memset(g_slot_busy, 0, sizeof(g_slot_busy));
+    }
 }
 
 void Mac9Audio_PollFinished(void)

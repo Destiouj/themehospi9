@@ -1483,9 +1483,16 @@ static char smk_render_audio(struct smk_audio_t * s, unsigned char * p, unsigned
 	assert(p);
 
 	if (!s->compress) {
-		/* Raw PCM data, update buffer size and perform copy */
+		/* Raw PCM data, update buffer size and perform copy (convert 16-bit LE -> host order) */
 		s->buffer_size = size;
-		memcpy(t, p, size);
+		if (s->bitdepth == 16) {
+			unsigned long idx;
+			for (idx = 0; idx + 1 < size; idx += 2) {
+				((short *)t)[idx >> 1] = (short)((unsigned short)p[idx] | ((unsigned short)p[idx + 1] << 8));
+			}
+		} else {
+			memcpy(t, p, size);
+		}
 	} else if (s->compress == 1) {
 		/* SMACKER DPCM compression */
 		/* need at least 4 bytes to process */

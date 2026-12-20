@@ -203,7 +203,9 @@ static int l_mainloop(lua_State *L)
             lua_settop(dispatcher, 0);
         }
 
-        lua_gc(L, LUA_GCSTEP, 2);
+        if (do_frame || do_timer) {
+            lua_gc(L, LUA_GCSTEP, 2);
+        }
     }
 
 leave_loop:

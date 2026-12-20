@@ -277,15 +277,39 @@ void THRenderTarget::blitIndexedFrame(const uint8_t* pIndices, const uint8_t* pR
     int y0 = iDstY < 0 ? 0 : iDstY;
     int x1 = (iDstX + iDstW) > m_iWidth ? m_iWidth : (iDstX + iDstW);
     int y1 = (iDstY + iDstH) > m_iHeight ? m_iHeight : (iDstY + iDstH);
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    /* Fast path: exact 2x integer scale (320x200 -> 640x400) */
+    if (iDstW == iSrcW * 2 && iDstH == iSrcH * 2 && x0 == iDstX && y0 == iDstY && x1 == iDstX + iDstW && y1 == iDstY + iDstH) {
+        for (int sy = 0; sy < iSrcH; ++sy) {
+            const uint8_t* srow = pIndices + sy * iSrcW;
+            uint16_t* drow0 = m_pPixels + (y0 + sy * 2) * m_iStrideWords + x0;
+            uint16_t* drow1 = drow0 + m_iStrideWords;
+            for (int sx = 0; sx < iSrcW; ++sx) {
+                uint16_t c = lut[srow[sx]];
+                drow0[sx * 2] = c;
+                drow0[sx * 2 + 1] = c;
+                drow1[sx * 2] = c;
+                drow1[sx * 2 + 1] = c;
+            }
+        }
+        return;
+    }
+
+    /* General path with precomputed X lookup (zero per-pixel divisions) */
+    int sx_lut[2048];
+    int span = x1 - x0;
+    if (span > 2048) span = 2048;
+    for (int i = 0; i < span; ++i)
+        sx_lut[i] = ((x0 + i - iDstX) * iSrcW) / iDstW;
 
     for (int y = y0; y < y1; ++y) {
         int sy = ((y - iDstY) * iSrcH) / iDstH;
         const uint8_t* srow = pIndices + sy * iSrcW;
-        uint16_t* drow = m_pPixels + y * m_iStrideWords;
-        for (int x = x0; x < x1; ++x) {
-            int sx = ((x - iDstX) * iSrcW) / iDstW;
-            drow[x] = lut[srow[sx]];
-        }
+        uint16_t* drow = m_pPixels + y * m_iStrideWords + x0;
+        for (int i = 0; i < span; ++i)
+            drow[i] = lut[srow[sx_lut[i]]];
     }
 }
 
