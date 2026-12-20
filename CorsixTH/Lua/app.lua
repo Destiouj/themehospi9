@@ -88,10 +88,14 @@ function App:init()
   local conf_path = self.command_line["config-file"] or "config.txt"
   local conf_chunk, conf_err = loadfile_envcall(conf_path)
   if not conf_chunk then
-    error("Unable to load the config file. Please ensure that CorsixTH "..
-    "has permission to read/write ".. conf_path ..", or use the "..
-    "--config-file=filename command line option to specify a writable file. "..
-    "For reference, the error loading the config file was: " .. conf_err)
+    print("Warning: Unable to load config file (" .. tostring(conf_err) .. "), using defaults.")
+    self.config.theme_hospital_install = "HOSP"
+    self.config.width = 640
+    self.config.height = 480
+    self.config.fullscreen = false
+    self.config.movies = true
+    self.config.play_intro = true
+    self.config.check_for_updates = false
   else
     conf_chunk(self.config)
   end

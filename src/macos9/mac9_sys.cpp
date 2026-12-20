@@ -513,135 +513,45 @@ static void posix_to_hfs(const char *path, char *out, size_t cap)
     out[pos] = '\0';
 }
 
-typedef struct Mac9File {
-    short refNum;
-    bool writable;
-} Mac9File;
-
-static int mac9_file_read(void *cookie, char *buf, int n)
-{
-    Mac9File *f = (Mac9File *)cookie;
-    if (!f || n <= 0)
-        return 0;
-    long count = (long)n;
-    OSErr err = FSRead(f->refNum, &count, buf);
-    if (err == noErr || err == eofErr)
-        return (int)count;
-    return -1;
-}
-
-static int mac9_file_write(void *cookie, const char *buf, int n)
-{
-    Mac9File *f = (Mac9File *)cookie;
-    if (!f || !f->writable || n <= 0)
-        return 0;
-    long count = (long)n;
-    OSErr err = FSWrite(f->refNum, &count, buf);
-    if (err == noErr)
-        return (int)count;
-    return -1;
-}
-
-static fpos_t mac9_file_seek(void *cookie, fpos_t offset, int whence)
-{
-    Mac9File *f = (Mac9File *)cookie;
-    if (!f)
-        return (fpos_t)-1;
-    short mode = fsFromStart;
-    if (whence == SEEK_CUR)
-        mode = fsFromMark;
-    else if (whence == SEEK_END)
-        mode = fsFromLEOF;
-    OSErr err = SetFPos(f->refNum, mode, (long)offset);
-    if (err != noErr)
-        return (fpos_t)-1;
-    long pos = 0;
-    if (GetFPos(f->refNum, &pos) != noErr)
-        return (fpos_t)-1;
-    return (fpos_t)pos;
-}
-
-static int mac9_file_close(void *cookie)
-{
-    Mac9File *f = (Mac9File *)cookie;
-    if (!f)
-        return 0;
-    short ref = f->refNum;
-    free(f);
-    return (FSClose(ref) == noErr) ? 0 : -1;
-}
-
 extern "C" FILE *Mac9_FOpen(const char *filename, const char *mode)
 {
-    if (!filename || !mode || !*filename)
-        return NULL;
-
-    bool want_write = (mode[0] == 'w' || mode[0] == 'a' || strchr(mode, '+') != NULL);
-    bool create_if_missing = (mode[0] == 'w' || mode[0] == 'a');
-    bool truncate = (mode[0] == 'w');
-    bool append = (mode[0] == 'a');
-    bool binary = (strchr(mode, 'b') != NULL);
-
+    if (!filename)
+        return fopen(filename, mode);
     char hfs[512];
     posix_to_hfs(filename, hfs, sizeof(hfs));
-    if (hfs[0] == '\0' || (hfs[0] == ':' && hfs[1] == '\0'))
-        return NULL;
+    const char *target = hfs[0] ? hfs : filename;
 
-    Str255 ps;
-    Mac9_ToPStr(hfs, ps);
-
-    FSSpec spec;
-    OSErr err = FSMakeFSSpec(g_app_vref, g_app_dirid, ps, &spec);
-    if (err == fnfErr) {
-        if (!create_if_missing)
-            return NULL;
-        OSType ftype = binary ? 'BINA' : 'TEXT';
-        err = FSpCreate(&spec, 'TH9P', ftype, smSystemScript);
-        if (err != noErr)
-            return NULL;
-    } else if (err != noErr) {
-        return NULL;
+    /* On Classic Mac OS 9, ensure new files exist via FSpCreate before fopen("w"/"a") */
+    if (mode && (strchr(mode, 'w') || strchr(mode, 'a'))) {
+        FSSpec spec;
+        Str255 ps;
+        Mac9_ToPStr(target, ps);
+        OSErr err = FSMakeFSSpec(g_app_vref, g_app_dirid, ps, &spec);
+        if (err == fnfErr) {
+            OSType ftype = strchr(mode, 'b') ? 'BINA' : 'TEXT';
+            FSpCreate(&spec, 'TH9P', ftype, smSystemScript);
+        }
     }
 
-    short refNum = 0;
-    SInt8 perm = want_write ? fsRdWrPerm : fsRdPerm;
-    err = FSpOpenDF(&spec, perm, &refNum);
-    if (err != noErr)
-        return NULL;
-
-    if (truncate) {
-        SetEOF(refNum, 0);
-        SetFPos(refNum, fsFromStart, 0);
-    } else if (append) {
-        SetFPos(refNum, fsFromLEOF, 0);
+    FILE *f = fopen(target, mode);
+    if (!f && target[0] == ':' && !strchr(target + 1, ':')) {
+        /* Fallback for top-level filename without leading colon */
+        f = fopen(target + 1, mode);
     }
-
-    Mac9File *mf = (Mac9File *)malloc(sizeof(Mac9File));
-    if (!mf) {
-        FSClose(refNum);
-        return NULL;
-    }
-    mf->refNum = refNum;
-    mf->writable = want_write;
-
-    FILE *fp = funopen(mf,
-                       mac9_file_read,
-                       want_write ? mac9_file_write : NULL,
-                       mac9_file_seek,
-                       mac9_file_close);
-    if (!fp) {
-        FSClose(refNum);
-        free(mf);
-        return NULL;
-    }
-    return fp;
+    return f;
 }
 
 extern "C" FILE *Mac9_FReopen(const char *filename, const char *mode, FILE *stream)
 {
-    if (stream)
-        fclose(stream);
-    return Mac9_FOpen(filename, mode);
+    if (!filename)
+        return freopen(filename, mode, stream);
+    char hfs[512];
+    posix_to_hfs(filename, hfs, sizeof(hfs));
+    const char *target = hfs[0] ? hfs : filename;
+    FILE *f = freopen(target, mode, stream);
+    if (!f && target[0] == ':' && !strchr(target + 1, ':'))
+        f = freopen(target + 1, mode, stream);
+    return f;
 }
 
 extern "C" bool Mac9_ResolvePathToFSSpec(const char *path, FSSpec *out_spec)
