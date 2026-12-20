@@ -451,52 +451,103 @@ extern "C" void Mac9_PumpToolboxEvents(void)
     }
 }
 
+static void posix_to_hfs(const char *path, char *out, size_t cap)
+{
+    if (!out || cap == 0)
+        return;
+    out[0] = '\0';
+    if (!path || !*path)
+        return;
+
+    /* If already an HFS path (contains ':' and no '/' or '\\'), keep as-is */
+    if (strchr(path, ':') && !strchr(path, '/') && !strchr(path, '\\')) {
+        strncpy(out, path, cap - 1);
+        out[cap - 1] = '\0';
+        return;
+    }
+
+    /* Split into path components, collapsing '.' and resolving '..' */
+    const char *parts[32];
+    size_t lens[32];
+    int nparts = 0;
+    int up_count = 0;
+
+    const char *p = path;
+    while (*p) {
+        while (*p == '/' || *p == '\\')
+            ++p;
+        if (!*p)
+            break;
+        const char *start = p;
+        while (*p && *p != '/' && *p != '\\')
+            ++p;
+        size_t len = (size_t)(p - start);
+        if (len == 1 && start[0] == '.') {
+            continue;
+        }
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (nparts > 0)
+                --nparts;
+            else
+                ++up_count;
+            continue;
+        }
+        if (nparts < 32) {
+            parts[nparts] = start;
+            lens[nparts] = len;
+            ++nparts;
+        }
+    }
+
+    size_t pos = 0;
+    if (pos + 1 < cap)
+        out[pos++] = ':';
+    for (int i = 0; i < up_count && pos + 1 < cap; ++i)
+        out[pos++] = ':';
+    for (int i = 0; i < nparts; ++i) {
+        if (i > 0 && pos + 1 < cap)
+            out[pos++] = ':';
+        for (size_t j = 0; j < lens[i] && pos + 1 < cap; ++j)
+            out[pos++] = parts[i][j];
+    }
+    out[pos] = '\0';
+}
+
+extern "C" FILE *__real_fopen(const char *filename, const char *mode);
+extern "C" FILE *__real_freopen(const char *filename, const char *mode, FILE *stream);
+
+extern "C" FILE *__wrap_fopen(const char *filename, const char *mode)
+{
+    if (!filename)
+        return __real_fopen(filename, mode);
+    char hfs[512];
+    posix_to_hfs(filename, hfs, sizeof(hfs));
+    return __real_fopen(hfs[0] ? hfs : filename, mode);
+}
+
+extern "C" FILE *__wrap_freopen(const char *filename, const char *mode, FILE *stream)
+{
+    if (!filename)
+        return __real_freopen(filename, mode, stream);
+    char hfs[512];
+    posix_to_hfs(filename, hfs, sizeof(hfs));
+    return __real_freopen(hfs[0] ? hfs : filename, mode, stream);
+}
+
 extern "C" bool Mac9_ResolvePathToFSSpec(const char *path, FSSpec *out_spec)
 {
     if (!path || !out_spec)
         return false;
 
-    short vref = g_app_vref;
-    long dirid = g_app_dirid;
-
-    char buf[512];
-    size_t len = strlen(path);
-    if (len >= sizeof(buf))
-        len = sizeof(buf) - 1;
-    memcpy(buf, path, len);
-    buf[len] = '\0';
-
-    /* Normalize slashes to HFS colons */
-    for (size_t i = 0; i < len; ++i) {
-        if (buf[i] == '\\' || buf[i] == '/')
-            buf[i] = ':';
-    }
-
-    /* Strip leading "./" -> ".:" */
-    char *p = buf;
-    while (p[0] == '.' && p[1] == ':')
-        p += 2;
-    if (p[0] == '\0' || (p[0] == '.' && p[1] == '\0')) {
-        return FSMakeFSSpec(vref, dirid, (ConstStr255Param)"\p", out_spec) == noErr;
-    }
-
-    /* Build relative HFS path ":a:b:c" */
     char hfs[512];
-    size_t out_i = 0;
-    if (p[0] != ':')
-        hfs[out_i++] = ':';
-    for (size_t i = 0; p[i] != '\0' && out_i + 1 < sizeof(hfs); ++i) {
-        if (p[i] == ':' && out_i > 0 && hfs[out_i - 1] == ':')
-            continue;
-        hfs[out_i++] = p[i];
+    posix_to_hfs(path, hfs, sizeof(hfs));
+    if (hfs[0] == '\0' || (hfs[0] == ':' && hfs[1] == '\0')) {
+        return FSMakeFSSpec(g_app_vref, g_app_dirid, (ConstStr255Param)"\p", out_spec) == noErr;
     }
-    if (out_i > 1 && hfs[out_i - 1] == ':')
-        --out_i;
-    hfs[out_i] = '\0';
 
     Str255 ps;
     Mac9_ToPStr(hfs, ps);
-    OSErr err = FSMakeFSSpec(vref, dirid, ps, out_spec);
+    OSErr err = FSMakeFSSpec(g_app_vref, g_app_dirid, ps, out_spec);
     return (err == noErr || err == fnfErr);
 }
 
