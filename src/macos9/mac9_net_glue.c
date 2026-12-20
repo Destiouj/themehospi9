@@ -17,7 +17,7 @@ static const unsigned char kEmbeddedRoots[] = {
 static AuMacEntropy *g_entropy = NULL;
 static AuOtNet *g_ot = NULL;
 static AuNet *g_net = NULL;
-static AuRoots *g_roots = NULL;
+static AuRootStore *g_roots = NULL;
 static bool g_inited = false;
 
 void Mac9Net_Init(bool *running_flag)
