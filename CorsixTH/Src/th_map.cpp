@@ -24,6 +24,7 @@ SOFTWARE.
 #include "th_map.h"
 #include "th_map_overlays.h"
 #include "th_gfx.h"
+#include "th_endian.h"
 #ifndef CORSIX_TH_MACOS9
 #include <SDL.h>
 #endif
@@ -217,13 +218,13 @@ bool THMap::loadFromTHFile(const unsigned char* pData, size_t iDataLength,
 
     THMapNode *pNode = m_pCells;
     THMapNode *pOriginalNode = m_pOriginalCells;
-    const uint16_t *pParcel = reinterpret_cast<const uint16_t*>(pData + 131106);
+    const unsigned char *pParcel = pData + 131106;
     pData += 34;
 
     pNode->pExtendedObjectList = NULL;
     for(int iY = 0; iY < 128; ++iY)
     {
-        for(int iX = 0; iX < 128; ++iX, ++pNode, ++pOriginalNode, pData += 8, ++pParcel)
+        for(int iX = 0; iX < 128; ++iX, ++pNode, ++pOriginalNode, pData += 8, pParcel += 2)
         {
             unsigned char iBaseTile = gs_iTHMapBlockLUT[pData[2]];
             pNode->iFlags = THMN_CanTravelN | THMN_CanTravelE | THMN_CanTravelS
@@ -272,15 +273,16 @@ bool THMap::loadFromTHFile(const unsigned char* pData, size_t iDataLength,
                 }
             }
 
+            uint16_t iParcel = th_read_le16(pParcel);
             pNode->iRoomId = 0;
-            pNode->iParcelId = *pParcel;
-            if(*pParcel >= m_iParcelCount)
-                m_iParcelCount = *pParcel + 1;
+            pNode->iParcelId = iParcel;
+            if(iParcel >= m_iParcelCount)
+                m_iParcelCount = iParcel + 1;
 
             if(!(pData[5] & 1))
             {
                 pNode->iFlags |= THMN_Passable;
-                if(*pParcel && !(pData[7] & 16))
+                if(iParcel && !(pData[7] & 16))
                 {
                     pNode->iFlags |= THMN_Hospital;
                     if(!(pData[5] & 2)) {
