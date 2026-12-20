@@ -14,9 +14,26 @@ endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Retro")
     set(THEMEHOSPI9_MACOS9 ON)
+    set(AURA_MACOS9 ON)
+    set(AURA_UA_KIND 0)
 else()
     set(THEMEHOSPI9_MACOS9 OFF)
+    set(AURA_MACOS9 OFF)
+    set(AURA_UA_KIND 2)
 endif()
+
+# Aura HTTPS/TLS engine (from mac9tube) for GitHub Releases updater & version picker
+file(GLOB AURA_ENGINE_SOURCES CONFIGURE_DEPENDS
+    src/core/*.c
+    src/url/*.c
+    src/codec/*.c
+    src/net/*.c
+)
+add_library(aura_engine STATIC ${AURA_ENGINE_SOURCES})
+target_include_directories(aura_engine PUBLIC src)
+target_compile_definitions(aura_engine PUBLIC AU_UA_KIND=${AURA_UA_KIND})
+set_property(SOURCE ${AURA_ENGINE_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS AU_HEAP_ZONE=1)
+include(third_party/mbedtls.cmake)
 
 set(LUA_SOURCES
     vendor/lua/lapi.c
@@ -113,9 +130,15 @@ if(THEMEHOSPI9_MACOS9)
         src/macos9/mac9_lfs.c
         src/macos9/mac9_main.cpp
         src/macos9/mac9_sdl_core.cpp
+        src/macos9/mac9_net_glue.c
+        src/macos9/updater_parse.c
+        src/macos9/updater_mac.c
         src/macos9/th_gfx_mac9.cpp
         src/macos9/th_movie_smk.cpp
         src/macos9/th_sound_mac9.cpp
+        src/platform/macos9/net_ot.c
+        src/platform/macos9/entropy.c
+        src/platform/macos9/clock_mac.c
     )
 
     add_application(ThemeHospi9
@@ -127,7 +150,10 @@ if(THEMEHOSPI9_MACOS9)
         ${CMAKE_CURRENT_BINARY_DIR}/themehospi9_vers.r
         CREATOR TH9P
     )
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/macos9/mac9_net_glue.c PROPERTIES
+        OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/aura-roots.bin)
     target_include_directories(ThemeHospi9 PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/CorsixTH/Src
         ${CMAKE_SOURCE_DIR}/src/macos9
         ${CMAKE_SOURCE_DIR}/vendor/lua
@@ -144,8 +170,15 @@ if(THEMEHOSPI9_MACOS9)
         CORSIX_TH_MACOS9=1
         CORSIX_TH_USE_MAC9_RENDERER=1
         CORSIX_TH_USE_LIBSMACKER=1
+        AU_HEAP_ZONE=1
     )
-    target_link_libraries(ThemeHospi9 m)
+    target_link_libraries(ThemeHospi9
+        aura_engine
+        AppearanceLib
+        OpenTransportLib
+        OpenTptInternetLib
+        m
+    )
 
     add_application(ThemeHospi9SEA
         installer/sea.c
@@ -166,10 +199,12 @@ else()
         CorsixTH/Src/th.cpp
         CorsixTH/Src/xmi2mid.cpp
         LPEG/lpeg.c
+        src/macos9/updater_parse.c
         installer/sea_archive.c
         installer/inflate.c
     )
     target_include_directories(test_themehospi9 PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/CorsixTH/Src
         ${CMAKE_SOURCE_DIR}/src/macos9
         ${CMAKE_SOURCE_DIR}/vendor/lua
@@ -177,5 +212,5 @@ else()
         ${CMAKE_SOURCE_DIR}/installer
     )
     target_compile_options(test_themehospi9 PRIVATE -Wall -Wno-unused-parameter -Wno-sign-compare)
-    target_link_libraries(test_themehospi9 m)
+    target_link_libraries(test_themehospi9 aura_engine m)
 endif()

@@ -12,6 +12,7 @@ extern "C" {
 #include "lualib.h"
 #include "smacker.h"
 #include "sea_archive.h"
+#include "updater.h"
 int luaopen_lpeg(lua_State *L);
 }
 
@@ -60,12 +61,32 @@ static void test_smacker_invalid_buffer(void)
     assert(s == NULL);
 }
 
+static void test_updater_parser(void)
+{
+    assert(updater_compare_ver("0.1.16", "0.1.15") > 0);
+    assert(updater_compare_ver("0.1.15", "0.1.15") == 0);
+    assert(updater_compare_ver("0.1.14", "0.1.15") < 0);
+
+    UpRelease rel;
+    assert(updater_parse_redirect_tag("https://github.com/Destiouj/themehospi9/releases/tag/v0.1.16", &rel));
+    assert(rel.ok);
+    assert(strcmp(rel.version, "0.1.16") == 0);
+    assert(strstr(rel.url, "ThemeHospi9-0.1.16.app.bin") != NULL);
+
+    const char *json =
+        "{\"tag_name\":\"v0.1.16\",\"body\":\"Fix\",\"assets\":[{\"name\":\"ThemeHospi9-0.1.16.app.bin\","
+        "\"size\":123456,\"browser_download_url\":\"https://github.com/Destiouj/themehospi9/releases/download/v0.1.16/ThemeHospi9-0.1.16.app.bin\"}]}";
+    assert(updater_parse_github_release(json, strlen(json), &rel));
+    assert(rel.ok && strcmp(rel.version, "0.1.16") == 0 && rel.size == 123456);
+}
+
 int main(void)
 {
     test_endian();
     test_string_list_le();
     test_lua_and_lpeg();
     test_smacker_invalid_buffer();
+    test_updater_parser();
     printf("All ThemeHospi9 host tests passed!\n");
     return 0;
 }

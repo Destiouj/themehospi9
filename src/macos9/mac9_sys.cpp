@@ -1,5 +1,6 @@
 /* Native Mac OS 9 Toolbox shell, window, menus, events, and timer for ThemeHospi9. */
 #include "mac9_sys.h"
+#include "mac9_net_glue.h"
 #include "version.h"
 
 #include <ctype.h>
@@ -11,7 +12,9 @@ enum {
     kMenuApple = 128,
     kMenuFile = 129,
     kFileFullscreen = 1,
-    kFileQuit = 3,
+    kFileCheckUpdates = 3,
+    kFileChooseVersion = 4,
+    kFileQuit = 6,
     kPlainDBoxProc = 2,
     kEventQueueSize = 256
 };
@@ -24,6 +27,7 @@ typedef struct {
 extern "C" pascal void Microseconds(ThWide *us);
 
 static bool g_inited = false;
+static bool g_updater_running = true;
 static WindowPtr g_win = NULL;
 static bool g_fullscreen = false;
 static int g_win_w = 640;
@@ -263,6 +267,10 @@ static void handle_menu(long choice)
     } else if (menu == kMenuFile) {
         if (item == kFileFullscreen)
             Mac9_SetFullscreen(!g_fullscreen);
+        else if (item == kFileCheckUpdates)
+            Mac9Net_CheckUpdates();
+        else if (item == kFileChooseVersion)
+            Mac9Net_OpenVersions();
         else if (item == kFileQuit)
             push_quit_event();
     }
@@ -298,6 +306,8 @@ extern "C" void Mac9_PumpToolboxEvents(void)
 {
     EventRecord ev;
     while (WaitNextEvent(everyEvent, &ev, 0L, NULL)) {
+        if (Mac9Net_HandleEvent(&ev))
+            continue;
         switch (ev.what) {
         case mouseDown: {
             WindowPtr hw = NULL;
@@ -378,6 +388,10 @@ extern "C" void Mac9_PumpToolboxEvents(void)
                     push_quit_event();
                 } else if (ch == 'f' || ch == 'F') {
                     Mac9_SetFullscreen(!g_fullscreen);
+                } else if (ch == 'u' || ch == 'U') {
+                    Mac9Net_CheckUpdates();
+                } else if (ch == 'v' || ch == 'V') {
+                    Mac9Net_OpenVersions();
                 } else {
                     handle_menu(MenuKey((short)ch));
                 }
@@ -419,6 +433,13 @@ extern "C" void Mac9_PumpToolboxEvents(void)
         default:
             break;
         }
+    }
+
+    /* Pump HTTPS updater & version picker */
+    Mac9Net_Pump();
+    if (!g_updater_running) {
+        g_updater_running = true;
+        push_quit_event();
     }
 
     /* Poll mouse position for smooth hover & map scrolling */
@@ -595,7 +616,10 @@ extern "C" void Mac9_Init(void)
     g_app_vref = 0;
     g_app_dirid = 0;
     g_start_us = raw_us();
+    g_updater_running = true;
     g_inited = true;
+
+    Mac9Net_Init(&g_updater_running);
 }
 
 extern "C" void Mac9_Quit(void)
@@ -605,5 +629,6 @@ extern "C" void Mac9_Quit(void)
         DisposeWindow(g_win);
         g_win = NULL;
     }
+    Mac9Net_Shutdown();
     g_inited = false;
 }
