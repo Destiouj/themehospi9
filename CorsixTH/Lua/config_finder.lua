@@ -34,10 +34,18 @@ if pathsep == "\\" then
   -- Windows
   config_path = os.getenv("AppData") or ourpath
 else
-  -- Linux, OS X, etc.
-  config_path = os.getenv("XDG_CONFIG_HOME") or pathconcat(os.getenv("HOME") or "~", ".config")
+  -- Linux, OS X, Mac OS 9, etc.
+  local xdg = os.getenv("XDG_CONFIG_HOME")
+  local home = os.getenv("HOME")
+  if xdg then
+    config_path = pathconcat(xdg, "CorsixTH")
+  elseif home then
+    config_path = pathconcat(pathconcat(home, ".config"), "CorsixTH")
+  else
+    config_path = "."
+  end
 end
-if config_path ~= ourpath then
+if pathsep == "\\" and config_path ~= ourpath then
   config_path = pathconcat(config_path, "CorsixTH")
 end
 config_name = "config.txt"
@@ -90,8 +98,8 @@ local config_defaults = {
   as it this is where it always ends up when the file is recreated.
   for ease of reference I have also ordered the fields into the same order]]
   fullscreen = false,
-  width = 800,
-  height = 600,
+  width = 640,
+  height = 480,
   language = [[English]],
   audio = true,
   free_build_mode = false,
@@ -119,12 +127,12 @@ local config_defaults = {
   audio_frequency = 22050,
   audio_channels = 2,
   audio_buffer_size = 2048,
-  theme_hospital_install = [[F:\ThemeHospital\hospital]],
+  theme_hospital_install = [[HOSP]],
   debug = false,
   track_fps = false,
   zoom_speed = 80,
   scroll_speed = 2,
-  check_for_updates = true
+  check_for_updates = false
 }
 local fi = io.open(config_filename, "r")
 local config_values = {}

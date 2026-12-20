@@ -94,7 +94,7 @@ jobs:
           cmake -S . -B build/ppc -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tc"
           cmake --build build/ppc
           ls -lh build/ppc/ThemeHospi9.bin build/ppc/ThemeHospi9SEA.bin
-      - name: Stage ThemeHospi9 folder and build SEA installer
+      - name: Stage full ThemeHospi9 folder and build SEA installer
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -106,6 +106,7 @@ jobs:
           cp -R CorsixTH/Lua "$DIST/CorsixTH/Lua"
           cp -R CorsixTH/Bitmap "$DIST/CorsixTH/Bitmap"
           cp -R CorsixTH/Levels "$DIST/CorsixTH/Levels"
+          cp -R HOSP "$DIST/HOSP"
           cp README.md "$DIST/README.txt"
           cp build/ppc/ThemeHospi9.bin "build/ppc/dist/ThemeHospi9-${VERSION}.app.bin"
           python3 tools/make-sea.py "$DIST" "build/ppc/dist/ThemeHospi9-${VERSION}.sea.bin" \
@@ -151,7 +152,7 @@ jobs:
           HQX="artifacts/ThemeHospi9-${VERSION}.hqx"
           SEA="artifacts/ThemeHospi9-${VERSION}.sea.bin"
           APP="artifacts/ThemeHospi9-${VERSION}.app.bin"
-          NOTES=$(printf "## ThemeHospi9 %s (%s)\n\nCorsixTH v0.40 engine for PowerPC Mac OS 9 with native GWorld renderer, Sound Manager SFX, and libsmacker (.SM4/.SMK) movie playback.\n\n### Quick Start on Mac OS 9\n1. Download **\`ThemeHospi9-%s.hqx\`** (BinHex 4.0) or **\`ThemeHospi9-%s.sea.bin\`** (MacBinary II).\n2. Decode with StuffIt Expander to get **\`ThemeHospi9 %s Installer\`**.\n3. Double-click the installer to extract the \`ThemeHospi9\` folder (includes \`ThemeHospi9\` app + \`CorsixTH/\` scripts, bitmaps, and levels).\n4. Copy your original Theme Hospital \`HOSP/\` data folder (including \`ANIMS/\` for movies) next to \`ThemeHospi9\` and point CorsixTH to it on first launch!\n" "$VERSION" "$SHORT" "$VERSION" "$VERSION" "$VERSION")
+          NOTES=$(printf "## ThemeHospi9 %s (%s)\n\nFull working Theme Hospital installer for PowerPC Mac OS 9 (CorsixTH v0.40 + native GWorld renderer, Sound Manager SFX, libsmacker .SM4/.SMK movie playback, and complete HOSP/ game data).\n\n### Quick Start on Mac OS 9\n1. Download **\`ThemeHospi9-%s.sea.bin\`** (MacBinary II, smaller/faster) or **\`ThemeHospi9-%s.hqx\`** (BinHex 4.0).\n2. Decode with StuffIt Expander to get **\`ThemeHospi9 %s Installer\`**.\n3. Double-click the installer to extract the full \`ThemeHospi9\` folder (\`ThemeHospi9\` app + \`CorsixTH/\` + \`HOSP/\` with movies & SFX).\n4. Double-click \`ThemeHospi9\` to play!\n\n*(Already installed? Grab \`ThemeHospi9-%s.app.bin\` to update just the app binary.)*\n" "$VERSION" "$SHORT" "$VERSION" "$VERSION" "$VERSION" "$VERSION")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$HQX" "$SEA" "$APP" --repo "$GITHUB_REPOSITORY" --clobber
           else
