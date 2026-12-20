@@ -1,5 +1,8 @@
 /* Native Mac OS 9 Sound Manager PCM mixer (SFX voices + Smacker movie stream).
- * Adapted from FunkyMac's interrupt-safe 4-buffer InterfaceLib Sound Manager mixer. */
+ *
+ * Uses FunkyMac's proven interrupt-safe 4-buffer pattern:
+ *   - The Sound Manager callback ONLY sets a bit in g_cb.done_mask (no Toolbox calls at interrupt time!).
+ *   - The main thread calls Mac9Audio_PollFinished() / Mac9Audio_Pump() to mix & queue buffers safely. */
 #include "mac9_audio.h"
 #include "mac9_sys.h"
 
@@ -74,9 +77,17 @@ static struct {
     DisposeRoutineDescFn DisposeRoutineDesc;
 } g_sm;
 
+typedef struct CbState {
+    volatile uint32_t done_mask;
+    volatile uint32_t generation;
+} CbState;
+
+static CbState g_cb;
+static bool g_slot_busy[kAudHwBufs];
+
 typedef struct SfxVoice {
-    volatile bool active;
-    volatile bool finished_pending;
+    bool active;
+    bool finished_pending;
     const uint8_t *pcm;
     uint32_t total_frames;
     uint32_t pos_fp;   /* 16.16 fixed point frame position */
@@ -90,9 +101,9 @@ static SfxVoice g_voices[kMaxSfxVoices];
 
 /* Movie PCM ring buffer (stereo 16-bit signed host-endian = big-endian on PPC) */
 static int16_t g_movie_ring[kMovieRingFrames * 2];
-static volatile uint32_t g_movie_r = 0;
-static volatile uint32_t g_movie_w = 0;
-static volatile bool g_movie_active = false;
+static uint32_t g_movie_r = 0;
+static uint32_t g_movie_w = 0;
+static bool g_movie_active = false;
 static int g_movie_src_rate = 22050;
 static int g_movie_src_ch = 1;
 static int g_movie_src_bits = 8;
@@ -103,7 +114,29 @@ static ThSndChanPtr g_chan = NULL;
 static ThUPP g_cb_upp = NULL;
 static int16_t g_hw_pcm[kAudHwBufs][kAudHwFrames * 2];
 static ThExtSoundHeader g_hw_hdr[kAudHwBufs];
-static volatile bool g_shutting_down = false;
+
+static inline void mem_barrier(void)
+{
+#if defined(__powerpc__) || defined(__ppc__)
+    __asm__ __volatile__("sync" ::: "memory");
+#else
+    __asm__ __volatile__("" ::: "memory");
+#endif
+}
+
+/* Interrupt-time callback: ONLY flips a bit in g_cb.done_mask. Never calls Toolbox! */
+static pascal void snd_callback(ThSndChanPtr chan, ThSndCommand *cmd)
+{
+    (void)chan;
+    if (!cmd)
+        return;
+    uint32_t gen = (uint32_t)((uint16_t)cmd->param1 >> 4);
+    uint32_t slot = (uint32_t)((uint16_t)cmd->param1 & 0x0Fu);
+    if (gen != g_cb.generation || slot >= kAudHwBufs)
+        return;
+    g_cb.done_mask |= (1u << slot);
+    mem_barrier();
+}
 
 static Ptr find_sm_sym(ConnectionID conn, const unsigned char *name)
 {
@@ -145,10 +178,8 @@ static inline int16_t read_sample(const uint8_t *pcm, uint32_t frame, int ch, in
 {
     uint32_t idx = frame * (uint32_t)channels + (uint32_t)(ch < channels ? ch : 0);
     if (bits == 8) {
-        /* 8-bit unsigned PCM -> 16-bit signed */
         return (int16_t)(((int)pcm[idx] - 128) << 8);
     } else {
-        /* 16-bit signed little-endian PCM -> host 16-bit signed */
         const uint8_t *b = pcm + idx * 2;
         return (int16_t)((uint16_t)b[0] | ((uint16_t)b[1] << 8));
     }
@@ -160,19 +191,13 @@ static void mix_buffer(int16_t *dst, int frames)
         int32_t L = 0;
         int32_t R = 0;
 
-        /* Mix movie stream */
-        if (g_movie_active) {
-            uint32_t r = g_movie_r;
-            uint32_t w = g_movie_w;
-            if (r != w) {
-                uint32_t slot = r & (kMovieRingFrames - 1);
-                L += g_movie_ring[slot * 2];
-                R += g_movie_ring[slot * 2 + 1];
-                g_movie_r = r + 1;
-            }
+        if (g_movie_active && g_movie_r != g_movie_w) {
+            uint32_t slot = g_movie_r & (kMovieRingFrames - 1);
+            L += g_movie_ring[slot * 2];
+            R += g_movie_ring[slot * 2 + 1];
+            g_movie_r++;
         }
 
-        /* Mix active SFX voices */
         for (int v = 0; v < kMaxSfxVoices; ++v) {
             SfxVoice *sv = &g_voices[v];
             if (!sv->active)
@@ -202,33 +227,54 @@ static void mix_buffer(int16_t *dst, int frames)
     }
 }
 
-static void queue_hw_buf(int idx)
+static void pump_hw_buffers(void)
 {
-    if (!g_chan || g_shutting_down)
+    if (!g_ready || !g_chan)
         return;
 
-    mix_buffer(g_hw_pcm[idx], kAudHwFrames);
+    uint32_t mask = g_cb.done_mask;
+    if (mask) {
+        g_cb.done_mask = 0;
+        mem_barrier();
+        for (int i = 0; i < kAudHwBufs; ++i) {
+            if (mask & (1u << i))
+                g_slot_busy[i] = false;
+        }
+    }
 
-    ThSndCommand cmd;
-    cmd.cmd = kRecBufferCmd;
-    cmd.param1 = 0;
-    cmd.param2 = (int32_t)(uintptr_t)&g_hw_hdr[idx];
-    g_sm.SndDoCommand(g_chan, &cmd, true);
-
-    cmd.cmd = kRecCallBackCmd;
-    cmd.param1 = (int16_t)idx;
-    cmd.param2 = 0;
-    g_sm.SndDoCommand(g_chan, &cmd, true);
-}
-
-static pascal void snd_callback(ThSndChanPtr chan, ThSndCommand *cmd)
-{
-    (void)chan;
-    if (g_shutting_down || !cmd)
+    bool any_work = (g_movie_active && g_movie_r != g_movie_w);
+    if (!any_work) {
+        for (int v = 0; v < kMaxSfxVoices; ++v) {
+            if (g_voices[v].active) {
+                any_work = true;
+                break;
+            }
+        }
+    }
+    if (!any_work)
         return;
-    int idx = (int)cmd->param1;
-    if (idx >= 0 && idx < kAudHwBufs)
-        queue_hw_buf(idx);
+
+    for (int i = 0; i < kAudHwBufs; ++i) {
+        if (g_slot_busy[i])
+            continue;
+        mix_buffer(g_hw_pcm[i], kAudHwFrames);
+        g_hw_hdr[i].numFrames = kAudHwFrames;
+
+        ThSndCommand bcmd;
+        bcmd.cmd = kRecBufferCmd;
+        bcmd.param1 = 0;
+        bcmd.param2 = (int32_t)(uintptr_t)&g_hw_hdr[i];
+
+        ThSndCommand ccmd;
+        ccmd.cmd = kRecCallBackCmd;
+        ccmd.param1 = (int16_t)((g_cb.generation << 4) | (uint32_t)i);
+        ccmd.param2 = kAudHwFrames;
+
+        if (g_sm.SndDoCommand(g_chan, &bcmd, true) == noErr) {
+            g_sm.SndDoCommand(g_chan, &ccmd, true);
+            g_slot_busy[i] = true;
+        }
+    }
 }
 
 bool Mac9Audio_Init(int sample_rate, int channels)
@@ -242,15 +288,16 @@ bool Mac9Audio_Init(int sample_rate, int channels)
     g_out_rate = (sample_rate > 0) ? sample_rate : kAudDefaultRate;
     memset(g_voices, 0, sizeof(g_voices));
     memset(g_hw_pcm, 0, sizeof(g_hw_pcm));
+    memset(g_slot_busy, 0, sizeof(g_slot_busy));
+    g_cb.done_mask = 0;
+    g_cb.generation = 1;
     g_movie_r = 0;
     g_movie_w = 0;
     g_movie_active = false;
-    g_shutting_down = false;
 
+    HoldMemory(&g_cb, sizeof(g_cb));
     HoldMemory(g_hw_pcm, sizeof(g_hw_pcm));
     HoldMemory(g_hw_hdr, sizeof(g_hw_hdr));
-    HoldMemory(g_voices, sizeof(g_voices));
-    HoldMemory(g_movie_ring, sizeof(g_movie_ring));
 
     g_cb_upp = g_sm.NewRoutineDesc((void *)snd_callback, kRecSndCbProcInfo, kRecPowerPCISA);
     if (!g_cb_upp)
@@ -272,7 +319,6 @@ bool Mac9Audio_Init(int sample_rate, int channels)
         g_hw_hdr[i].baseFrequency = kRecMiddleC;
         g_hw_hdr[i].numFrames = kAudHwFrames;
         g_hw_hdr[i].sampleSize = 16;
-        queue_hw_buf(i);
     }
 
     g_ready = true;
@@ -283,7 +329,8 @@ void Mac9Audio_Shutdown(void)
 {
     if (!g_ready)
         return;
-    g_shutting_down = true;
+    g_cb.generation = (g_cb.generation + 1u) & 0x0FFFu;
+    mem_barrier();
     if (g_chan) {
         ThSndCommand cmd;
         cmd.cmd = kRecFlushCmd;
@@ -299,10 +346,9 @@ void Mac9Audio_Shutdown(void)
         g_sm.DisposeRoutineDesc(g_cb_upp);
         g_cb_upp = NULL;
     }
+    UnholdMemory(&g_cb, sizeof(g_cb));
     UnholdMemory(g_hw_pcm, sizeof(g_hw_pcm));
     UnholdMemory(g_hw_hdr, sizeof(g_hw_hdr));
-    UnholdMemory(g_voices, sizeof(g_voices));
-    UnholdMemory(g_movie_ring, sizeof(g_movie_ring));
     g_ready = false;
 }
 
@@ -353,6 +399,8 @@ int Mac9Audio_PlayPCM(const uint8_t *pcm, size_t byte_len,
     if (volume_0_128 > 128) volume_0_128 = 128;
     sv->volume = volume_0_128;
     sv->active = true;
+
+    pump_hw_buffers();
     return slot;
 }
 
@@ -400,7 +448,6 @@ void Mac9Audio_MovieFeed(const uint8_t *pcm, size_t byte_len)
     if (src_frames == 0)
         return;
 
-    /* Resample into g_out_rate stereo 16-bit ring buffer */
     uint32_t dst_frames = (uint32_t)(((uint64_t)src_frames * (uint64_t)g_out_rate) / (uint64_t)g_movie_src_rate);
     if (dst_frames == 0)
         return;
@@ -409,10 +456,8 @@ void Mac9Audio_MovieFeed(const uint8_t *pcm, size_t byte_len)
     uint32_t pos_fp = 0;
 
     for (uint32_t i = 0; i < dst_frames; ++i) {
-        uint32_t w = g_movie_w;
-        uint32_t r = g_movie_r;
-        if ((w - r) >= (kMovieRingFrames - 1))
-            break; /* Ring full */
+        if ((g_movie_w - g_movie_r) >= (kMovieRingFrames - 1))
+            break;
         uint32_t sf = pos_fp >> 16;
         if (sf >= src_frames)
             sf = src_frames - 1;
@@ -420,12 +465,14 @@ void Mac9Audio_MovieFeed(const uint8_t *pcm, size_t byte_len)
         int16_t sR = (g_movie_src_ch > 1)
                    ? read_sample(pcm, sf, 1, g_movie_src_ch, g_movie_src_bits)
                    : sL;
-        uint32_t slot = w & (kMovieRingFrames - 1);
+        uint32_t slot = g_movie_w & (kMovieRingFrames - 1);
         g_movie_ring[slot * 2] = sL;
         g_movie_ring[slot * 2 + 1] = sR;
-        g_movie_w = w + 1;
+        g_movie_w++;
         pos_fp += step_fp;
     }
+
+    pump_hw_buffers();
 }
 
 void Mac9Audio_MovieStop(void)
@@ -437,6 +484,7 @@ void Mac9Audio_MovieStop(void)
 
 void Mac9Audio_PollFinished(void)
 {
+    pump_hw_buffers();
     for (int i = 0; i < kMaxSfxVoices; ++i) {
         if (g_voices[i].finished_pending) {
             g_voices[i].finished_pending = false;
