@@ -45,6 +45,28 @@ static long g_app_dirid = 0;
 static int g_last_mouse_x = -1;
 static int g_last_mouse_y = -1;
 static int g_mouse_down_btn = 0;
+static bool g_shift_down = false;
+
+static inline bool mac_vk_down(const uint8_t *km, int vk)
+{
+    return (km[vk >> 3] & (1u << (vk & 7))) != 0;
+}
+
+static void push_mouse_motion_if_changed(int mx, int my)
+{
+    if (mx != g_last_mouse_x || my != g_last_mouse_y) {
+        Mac9Event mv;
+        memset(&mv, 0, sizeof(mv));
+        mv.type = MAC9_EV_MOUSEMOTION;
+        mv.x = mx;
+        mv.y = my;
+        mv.xrel = (g_last_mouse_x >= 0) ? (mx - g_last_mouse_x) : 0;
+        mv.yrel = (g_last_mouse_y >= 0) ? (my - g_last_mouse_y) : 0;
+        g_last_mouse_x = mx;
+        g_last_mouse_y = my;
+        Mac9_PushEvent(&mv);
+    }
+}
 
 static Mac9Event g_ev_q[kEventQueueSize];
 static int g_ev_head = 0;
@@ -347,7 +369,21 @@ extern "C" void Mac9_PumpToolboxEvents(void)
 
                     int mx, my;
                     map_local_mouse(local, &mx, &my);
-                    int btn = ((ev.modifiers & (optionKey | 0x1000)) != 0) ? 3 : 1;
+                    push_mouse_motion_if_changed(mx, my);
+
+                    /* Classic Mac 1-button mouse mapping:
+                     *   Ctrl+Click (Left/Right Control)   -> Right-click (button 3)
+                     *   Option+Click (Left/Right Option)  -> Middle-click (button 2, drag map)
+                     *   Click                             -> Left-click (button 1)
+                     * Check both EventRecord.modifiers and GetKeys() for ADB/USB compatibility. */
+                    KeyMap km;
+                    GetKeys(km);
+                    const uint8_t *kmb = reinterpret_cast<const uint8_t *>(&km);
+                    bool ctrl_held = ((ev.modifiers & (0x1000u | 0x8000u)) != 0) ||
+                                     mac_vk_down(kmb, 0x3B) || mac_vk_down(kmb, 0x3E);
+                    bool opt_held  = ((ev.modifiers & (0x0800u | 0x4000u)) != 0) ||
+                                     mac_vk_down(kmb, 0x3A) || mac_vk_down(kmb, 0x3D);
+                    int btn = ctrl_held ? 3 : (opt_held ? 2 : 1);
                     g_mouse_down_btn = btn;
 
                     Mac9Event me;
@@ -447,6 +483,22 @@ extern "C" void Mac9_PumpToolboxEvents(void)
         push_quit_event();
     }
 
+    /* Sync Shift modifier state (Classic Mac OS does not post keyDown/keyUp for modifiers) */
+    {
+        KeyMap km;
+        GetKeys(km);
+        const uint8_t *kmb = reinterpret_cast<const uint8_t *>(&km);
+        bool shift_now = mac_vk_down(kmb, 0x38) || mac_vk_down(kmb, 0x3C);
+        if (shift_now != g_shift_down) {
+            g_shift_down = shift_now;
+            Mac9Event ke;
+            memset(&ke, 0, sizeof(ke));
+            ke.type = shift_now ? MAC9_EV_KEYDOWN : MAC9_EV_KEYUP;
+            ke.key_sym = 304; /* SDLK_LSHIFT */
+            Mac9_PushEvent(&ke);
+        }
+    }
+
     /* Poll mouse position for smooth hover & map scrolling */
     if (g_win && FrontWindow() == g_win) {
         GrafPtr saved;
@@ -461,18 +513,21 @@ extern "C" void Mac9_PumpToolboxEvents(void)
         if (pt.h >= wb.left && pt.h < wb.right && pt.v >= wb.top && pt.v < wb.bottom) {
             int mx, my;
             map_local_mouse(pt, &mx, &my);
-            if (mx != g_last_mouse_x || my != g_last_mouse_y) {
-                Mac9Event me;
-                memset(&me, 0, sizeof(me));
-                me.type = MAC9_EV_MOUSEMOTION;
-                me.x = mx;
-                me.y = my;
-                me.xrel = (g_last_mouse_x >= 0) ? (mx - g_last_mouse_x) : 0;
-                me.yrel = (g_last_mouse_y >= 0) ? (my - g_last_mouse_y) : 0;
-                g_last_mouse_x = mx;
-                g_last_mouse_y = my;
-                Mac9_PushEvent(&me);
-            }
+            push_mouse_motion_if_changed(mx, my);
+        }
+
+        /* Never leave a mouse button stuck if released outside window */
+        if (g_mouse_down_btn != 0 && !Button()) {
+            int mx, my;
+            map_local_mouse(pt, &mx, &my);
+            Mac9Event me;
+            memset(&me, 0, sizeof(me));
+            me.type = MAC9_EV_MOUSEBUTTONUP;
+            me.button = g_mouse_down_btn;
+            me.x = mx;
+            me.y = my;
+            g_mouse_down_btn = 0;
+            Mac9_PushEvent(&me);
         }
     }
 }
@@ -639,6 +694,7 @@ extern "C" void Mac9_Init(void)
     TEInit();
     InitDialogs(NULL);
     InitCursor();
+    SetEventMask(everyEvent);
 
     Handle mbar = GetNewMBar(128);
     if (mbar) {
