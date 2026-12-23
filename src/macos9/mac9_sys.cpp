@@ -376,13 +376,12 @@ extern "C" void Mac9_PumpToolboxEvents(void)
                      *   Option+Click (Left/Right Option)  -> Middle-click (button 2, drag map)
                      *   Click                             -> Left-click (button 1)
                      * Check both EventRecord.modifiers and GetKeys() for ADB/USB compatibility. */
-                    KeyMap km;
+                    uint8_t km[16];
                     GetKeys(km);
-                    const uint8_t *kmb = reinterpret_cast<const uint8_t *>(&km);
                     bool ctrl_held = ((ev.modifiers & (0x1000u | 0x8000u)) != 0) ||
-                                     mac_vk_down(kmb, 0x3B) || mac_vk_down(kmb, 0x3E);
+                                     mac_vk_down(km, 0x3B) || mac_vk_down(km, 0x3E);
                     bool opt_held  = ((ev.modifiers & (0x0800u | 0x4000u)) != 0) ||
-                                     mac_vk_down(kmb, 0x3A) || mac_vk_down(kmb, 0x3D);
+                                     mac_vk_down(km, 0x3A) || mac_vk_down(km, 0x3D);
                     int btn = ctrl_held ? 3 : (opt_held ? 2 : 1);
                     g_mouse_down_btn = btn;
 
@@ -485,10 +484,9 @@ extern "C" void Mac9_PumpToolboxEvents(void)
 
     /* Sync Shift modifier state (Classic Mac OS does not post keyDown/keyUp for modifiers) */
     {
-        KeyMap km;
+        uint8_t km[16];
         GetKeys(km);
-        const uint8_t *kmb = reinterpret_cast<const uint8_t *>(&km);
-        bool shift_now = mac_vk_down(kmb, 0x38) || mac_vk_down(kmb, 0x3C);
+        bool shift_now = mac_vk_down(km, 0x38) || mac_vk_down(km, 0x3C);
         if (shift_now != g_shift_down) {
             g_shift_down = shift_now;
             Mac9Event ke;
